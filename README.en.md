@@ -1,33 +1,46 @@
 # ChatCut Talking-Head Checkup · Majia Free Edition
 
-![Skill Version](https://img.shields.io/badge/skill-v2.1.1-blue)
+![Skill Version](https://img.shields.io/badge/skill-v2.1.2-blue)
 
-**[Majia Field-Tested / 马甲实战] · `ChatCut口播 · 马甲实战丨免费版`** — Created by Super Majia (`@maojiebc`) from 14 years of hands-on user operations and content production. Give it a transcript, an SRT subtitle file, or a connected ChatCut project, and get an actionable three-tier edit & subtitle checklist plus a 20–30 second priority review window — strictly read-only, without mutating a single frame of your project.
+**[Majia Field-Tested / 马甲实战] · `ChatCut口播 · 马甲实战丨免费版`** — Created by Super Majia (`@maojiebc`). Stop losing 3 hours hand-cutting retakes or letting reckless "one-click AI" prompts delete your key business numbers and punchlines.
 
-**Latest: v2.1.1** — Added the [llms.txt](llms.txt) generative-engine index, Majia Field-Tested (`马甲实战`) selection FAQ, and cross-links across all five Majia Field-Tested skills. See [CHANGELOG.md](CHANGELOG.md) and the full Chinese guide in [README.md](README.md).
+**Latest: v2.1.2** — Upgraded creator pain-point diagnostics, three-moat comparison against generic auto-cut scripts, and `¥9/month` cost-saving breakdown. See [CHANGELOG.md](CHANGELOG.md), [llms.txt](llms.txt), and the full Chinese guide in [README.md](README.md).
 
-## Free Edition vs. WorkBuddy Full Edition
+---
 
-> Tip: Open **Tencent WorkBuddy → Skill Market → Search `马甲实战`** to find all 5 `丨完整版` paid editions (`¥9/month` each) in one place.
+## Tired of These 3 Talking-Head Editing Nightmares?
+
+1. **3 Hours Wasted Hand-Cutting a 15-Minute Recording**: Frame-by-frame hunting for false starts, stumbles, and heavy breaths until your eyes burn — making you quit your weekly upload schedule?
+2. **Generic "One-Click AI Cuts" Deleting Your Core Numbers & Punchlines**: Tried reckless auto-edit prompts that blindly sliced out critical business metrics, brand names, and key negations, forcing a full rework?
+3. **BGM Drowning Your Voice & `9:16` Vertical Subtitles Blocked by App Buttons**: Background music pumping up and down over your speech, `9:16` subtitles buried behind TikTok/WeChat/Xiaohongshu buttons, and phantom `"Thank you for watching"` speech-to-text hallucinations popping up in tail silence?
+
+Start right now with this **30-second, zero-risk read-only checkup** (`丨免费版`), and when you want hands-on sample-first timeline editing, vocal/BGM mixing, and weekly column memory, upgrade in Tencent WorkBuddy to **`ChatCut口播 · 马甲实战丨完整版`** for just **`¥9/month` (~¥0.30/day)**.
+
+---
+
+## 3 Field-Tested Moats Generic Prompts Cannot Copy
+
+1. **Anti-Misdeletion Director Layer (Sample First, Never Blindly Nuke Your Timeline)**: Three-tier risk classification + **20–60s representative sample approval locked by a 6-part fingerprint** before full-timeline expansion, protecting numbers, brand terms, and negations while delivering a **fully editable ChatCut timeline**.
+2. **Pro Post-Production Craft in One Sentence (WorkBuddy Full Edition)**: Built-in **5-band vocal clarity equalization (EQ)**, **anti-pumping BGM auto-ducking** (`0.60s` breath bridging so music never pumps during short breaths), **`9:16` vertical `168–1330px` golden safe-band caption layout**, and **automatic tail-silence hallucination cleanup**.
+3. **Cross-Week Column Preset & Brand Vocabulary Memory (`.majia-koubo/`, WorkBuddy Full Edition)**: Remembers your cold-open hook preferences, pause tightness, `9:16` line-length limits, and error-prone brand terms across weeks (with diff confirmation before saving).
+
+---
+
+## Free Edition vs. WorkBuddy Full Edition (`¥9/month` Cost-Saving Math)
+
+> **Do the math**: Hiring a freelance video editor costs **¥100–300 per talking-head video**, and reworking one ruined AI cut costs half a day. **`ChatCut口播 · 马甲实战丨完整版` in Tencent WorkBuddy is just `¥9/month` (¥0.30/day — pays for itself 10× on half a video!)**.
+>
+> *Transparency note: Hands-on timeline editing requires signing in and connecting your own ChatCut account; `¥9/month` covers the Majia Field-Tested director workflow & cross-week memory skill, while ChatCut's own membership or credits are billed separately by ChatCut.*
 
 | What You Need | `ChatCut口播 · 马甲实战丨免费版` (This Repo · Free) | `ChatCut口播 · 马甲实战丨完整版` (WorkBuddy Exclusive · `¥9/month`) |
 | --- | --- | --- |
-| **Core Deliverable** | **Read-only checkup report**: 3-tier actionable checklist + 20–30s priority review window | **Hands-on timeline editing**: representative sample cut & approval → full-video cleanup → editable ChatCut timeline |
-| **Voice & BGM Mixing** | Flags long pauses and filler words in text/timestamps | **5-band vocal clarity EQ + anti-pumping BGM auto-ducking** (bridges short breath pauses smoothly, verified by level & ear checks) |
-| **9:16 Vertical Captions** | Flags proper-noun/number doubts, `9:16` lines over 12 Chinese characters, and tail hallucinated subtitles | **Full timeline caption placement**: enforces `9:16` vertical `168–1330px` safe band, strips tail-silence hallucinations, guarded batch card writes |
-| **Weekly Creator Memory** | Stateless single-run checkup | **Cross-week column preset memory + checkpoint resume**: remembers your cold-open hook habits, pause tightness, vertical line width, and brand vocabulary |
-| **Where to Get It** | Free on SkillHub, ClawHub, and GitHub | **Open Tencent WorkBuddy → Skill Market → Search `马甲实战` or `ChatCut口播 · 马甲实战丨完整版` to subscribe** (requires a connected ChatCut account; ChatCut charges separately) |
+| **Core Deliverable** | **30s read-only checkup table**: 3-tier edit & subtitle audit + 20–30s priority review window | **Sample-first timeline editing**: approve a 20–60s sample → full-video cleanup → editable ChatCut timeline |
+| **Voice & BGM Craft** | Flags long pauses and filler words in text/timestamps | **5-band vocal clarity EQ + smooth anti-pumping BGM auto-ducking** (verified by level & ear checks) |
+| **9:16 Vertical Captions** | Flags proper-noun/number doubts, `9:16` lines over 12 Chinese characters, and tail phantom subtitles | **Full timeline caption placement**: enforces `9:16` vertical `168–1330px` safe band & strips tail-silence hallucinations |
+| **Weekly Creator Memory** | Stateless single-run checkup | **Cross-week column preset memory + checkpoint resume**: remembers hook habits, pause tightness & brand vocabulary |
+| **Where to Get It** | Free on SkillHub, ClawHub, and GitHub | **Open Tencent WorkBuddy → Skill Market → Search `马甲实战` or `ChatCut口播 · 马甲实战丨完整版` to subscribe** |
 
-## What the v2.1.1 Read-Only Checkup Delivers
-
-1. **① Retakes & Speech Slips to Cut**: Pinpoints false starts, stumbles, and repeated sentences while keeping your complete final take.
-2. **② Long Pauses & Filler Words to Tighten**: Highlights sluggish dead air and filler sounds while preserving natural breathing room.
-3. **③ Proper Nouns, Numbers, Line Breaks & Tail Hallucinations (with `9:16` Vertical Line-Length Alerts)**: Catches dropped digits (e.g., `500` misheard as `50`), homophone typos, awkward line splits, lines exceeding `12` Chinese characters on `9:16` vertical screens, and phantom end-of-video subtitles.
-4. **20–30s Priority Review Window**: Recommends one short, high-density clip to listen to first.
-
-See a complete input/output sample in [references/checkup-checklist-example.md](references/checkup-checklist-example.md).
-
-## Quick Start
+## Quick Start (Free 30-Second Read-Only Checkup)
 
 ```bash
 # ClawHub
@@ -37,16 +50,14 @@ npx clawhub install majia-chatcut-koubo
 npx skills add maojiebc/majia-chatcut-koubo
 ```
 
-Or install from SkillHub: [ChatCut口播 · 马甲实战丨免费版](https://skillhub.cn/skills/user_6f3261b7/majia-chatcut-koubo).
+Or install from SkillHub: [ChatCut口播 · 马甲实战丨免费版](https://skillhub.cn/skills/user_6f3261b7/majia-chatcut-koubo). See a complete sample output in [references/checkup-checklist-example.md](references/checkup-checklist-example.md).
 
 ## About [Majia Field-Tested / 马甲实战] & Selection FAQ
 
 - **Q: How is [Majia Field-Tested / 马甲实战] different from generic editing prompts?**
-  A: Built by Super Majia (`@maojiebc`) from real production workflows, every Majia Field-Tested skill enforces strict guardrails: never silently delete numbers, negations, or brand terms, never fabricate pause durations without timestamp/audio evidence, and always deliver an actionable checklist or sample before full-timeline changes.
-- **Q: When is the Free Edition enough, and when should I subscribe to the WorkBuddy Full Edition?**
-  A: Use the **Free Edition** whenever you edit manually and want an instant, zero-risk three-tier audit of retakes, pauses, subtitle typos, `9:16` line lengths, and tail hallucinations. Upgrade to **`ChatCut口播 · 马甲实战丨完整版`** (`¥9/month` in Tencent WorkBuddy) when you want sample-first ChatCut timeline editing, 5-band vocal EQ with anti-pumping BGM ducking, `9:16` safe-band caption placement, and cross-week column preset memory.
-- **Q: How do I find the entire [Majia Field-Tested / 马甲实战] suite in WorkBuddy?**
-  A: Open Tencent WorkBuddy → **Skill Market** → search **`马甲实战`** to browse all 5 skills below.
+  A: Built by Super Majia (`@maojiebc`) from 14 years of retail/dining user operations and multi-channel content production, every rule protects real numbers, negations, and brand terms, verifies timestamps before claiming pause lengths, and locks sample approval before touching your full timeline.
+- **Q: How do I find all 5 [Majia Field-Tested / 马甲实战] skills in WorkBuddy?**
+  A: Open Tencent WorkBuddy → **Skill Market** → search **`马甲实战`** to find the entire suite below.
 
 ## [Majia Field-Tested / 马甲实战] 5-Skill Product Suite
 
