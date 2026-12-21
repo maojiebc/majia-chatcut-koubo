@@ -1,4 +1,8 @@
-# CHANGELOG · ChatCut口播 · 马甲实战丨免费版
+# CHANGELOG · ChatCut口播 · 马甲实战Free
+
+## v2.1.3 · 2026-12-22
+
+- 全系产品命名统一精简升级为 `ChatCut口播 · 马甲实战Free`（英文 `ChatCut Talking-Head Editing · Majia Free`）与 `ChatCut口播 · 马甲实战Pro`（英文 `ChatCut Talking-Head Editing · Majia Pro`），同步更新五大精品 Skill 矩阵互链表与 `llms.txt` 索引。
 
 ## v2.1.2 · 2026-12-22
 
