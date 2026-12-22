@@ -2,11 +2,11 @@
 
 <p><img src="assets/icon-squircle.svg" alt="ChatCut口播 · 马甲实战Free" width="80"></p>
 
-![Skill Version](https://img.shields.io/badge/skill-v2.1.3-blue)
+![Skill Version](https://img.shields.io/badge/skill-v2.2.0-blue)
 
 **[Majia Field-Tested / 马甲实战] · `ChatCut口播 · 马甲实战Free` (`ChatCut Talking-Head Editing · Majia Free`)** — Created by Super Majia (`@maojiebc`). Stop losing 3 hours hand-cutting retakes or letting reckless "one-click AI" prompts delete your key business numbers and punchlines.
 
-**Latest: v2.1.3** — Unified streamlined brand naming (`马甲实战Free` / `马甲实战Pro` · `Majia Free` / `Majia Pro`) across the 5-skill suite, alongside creator pain-point diagnostics and `¥9/month` ROI guidance. See [CHANGELOG.md](CHANGELOG.md), [llms.txt](llms.txt), and the full Chinese guide in [README.md](README.md).
+**Latest: v2.2.0** — A more accurate checkup: a bundled read-only script now measures caption width and pauses, deliberate parallel phrasing and emphasis are no longer mistaken for retakes, and long `9:16` lines are split without changing a single word. See [CHANGELOG.md](CHANGELOG.md), [llms.txt](llms.txt), and the full Chinese guide in [README.md](README.md).
 
 ---
 
@@ -38,7 +38,7 @@ Start right now with this **30-second, zero-risk read-only checkup** (`ChatCut�
 | --- | --- | --- |
 | **Core Deliverable** | **30s read-only checkup table**: 3-tier edit & subtitle audit + 20–30s priority review window | **Sample-first timeline editing**: approve a 20–60s sample → full-video cleanup → editable ChatCut timeline |
 | **Voice & BGM Craft** | Flags long pauses and filler words in text/timestamps | **5-band vocal clarity EQ + smooth anti-pumping BGM auto-ducking** (verified by level & ear checks) |
-| **9:16 Vertical Captions** | Flags proper-noun/number doubts, `9:16` lines over 12 Chinese characters, and tail phantom subtitles | **Full timeline caption placement**: enforces `9:16` vertical `168–1330px` safe band & strips tail-silence hallucinations |
+| **9:16 Vertical Captions** | Flags proper-noun/number doubts and possible tail phantom subtitles, and suggests word-for-word splits for `9:16` lines over 12 Chinese characters | **Full timeline caption placement**: enforces `9:16` vertical `168–1330px` safe band & strips tail-silence hallucinations |
 | **Weekly Creator Memory** | Stateless single-run checkup | **Cross-week column preset memory + checkpoint resume**: remembers hook habits, pause tightness & brand vocabulary |
 | **Where to Get It** | Free on SkillHub, ClawHub, and GitHub | **Open Tencent WorkBuddy → Skill Market → Search `马甲实战` or `ChatCut口播 · 马甲实战Pro` to subscribe** |
 
@@ -52,7 +52,22 @@ npx clawhub install majia-chatcut-koubo
 npx skills add maojiebc/majia-chatcut-koubo
 ```
 
-Or install from SkillHub: [ChatCut口播 · 马甲实战Free](https://skillhub.cn/skills/user_6f3261b7/majia-chatcut-koubo). See a complete sample output in [references/checkup-checklist-example.md](references/checkup-checklist-example.md).
+Or install from SkillHub: [ChatCut口播 · 马甲实战Free](https://skillhub.cn/skills/user_6f3261b7/majia-chatcut-koubo). See a complete sample output in [references/checkup-checklist-example.md](references/checkup-checklist-example.md) and the decision rules in [references/oral-pitfall-rules.md](references/oral-pitfall-rules.md) (both in Chinese).
+
+Paste a transcript or an SRT / VTT subtitle file and the checkup starts right away. If you only have a video or a local editor draft, export an SRT first.
+
+With Node installed, you can also run the checker yourself. It works offline and never changes a file:
+
+```bash
+node scripts/koubo-checkup.mjs your-subtitles.srt
+```
+
+What the checkup is careful about:
+
+- **Your numbers and names stay as spoken.** Suspected mishearings (`50` vs. `500`, similar-sounding terms) are flagged for you to listen to, never rewritten.
+- **Rhetoric is not a retake.** Parallel phrasing, deliberate repetition, and "500, not 50" contrasts are kept.
+- **Long gaps get a second look.** A pause during a screen demo may be intentional, so you are asked to check the picture first.
+- **Every suggestion says how sure it is**: clear from the text, needs a listen, or needs a look at the picture.
 
 ## About [Majia Field-Tested / 马甲实战] & Selection FAQ
 
