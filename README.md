@@ -1,5 +1,7 @@
 # ChatCut口播 · 马甲实战Free
 
+<p><img src="assets/icon-squircle.svg" alt="ChatCut口播 · 马甲实战Free" width="80"></p>
+
 ![Skill Version](https://img.shields.io/badge/skill-v2.1.3-blue)
 
 **【马甲实战】出品 · 专治口播熬夜手剪与普通 AI 乱删干货的口播排雷与导演工具**（作者：超级马甲 / `@maojiebc`）

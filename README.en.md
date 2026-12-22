@@ -1,5 +1,7 @@
 # ChatCut Talking-Head Editing · Majia Free
 
+<p><img src="assets/icon-squircle.svg" alt="ChatCut口播 · 马甲实战Free" width="80"></p>
+
 ![Skill Version](https://img.shields.io/badge/skill-v2.1.3-blue)
 
 **[Majia Field-Tested / 马甲实战] · `ChatCut口播 · 马甲实战Free` (`ChatCut Talking-Head Editing · Majia Free`)** — Created by Super Majia (`@maojiebc`). Stop losing 3 hours hand-cutting retakes or letting reckless "one-click AI" prompts delete your key business numbers and punchlines.
