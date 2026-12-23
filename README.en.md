@@ -2,11 +2,11 @@
 
 <p><img src="assets/icon-squircle.svg" alt="ChatCut口播 · 马甲实战Free" width="80"></p>
 
-![Skill Version](https://img.shields.io/badge/skill-v2.2.0-blue)
+![Skill Version](https://img.shields.io/badge/skill-v2.3.0-blue)
 
 **[Majia Field-Tested / 马甲实战] · `ChatCut口播 · 马甲实战Free` (`ChatCut Talking-Head Editing · Majia Free`)** — Created by Super Majia (`@maojiebc`). Stop losing 3 hours hand-cutting retakes or letting reckless "one-click AI" prompts delete your key business numbers and punchlines.
 
-**Latest: v2.2.0** — A more accurate checkup: a bundled read-only script now measures caption width and pauses, deliberate parallel phrasing and emphasis are no longer mistaken for retakes, and long `9:16` lines are split without changing a single word. See [CHANGELOG.md](CHANGELOG.md), [llms.txt](llms.txt), and the full Chinese guide in [README.md](README.md).
+**Latest: v2.3.0** — Sharper retake detection: half-sentence restarts in unpunctuated captions and spoken corrections are now caught, while short emphatic repeats are no longer proposed for deletion. Reports open with a one-line verdict and the first fixes to make, and an assistant that cannot run the script can still complete the checkup from the plain-text rules in the skill. See [CHANGELOG.md](CHANGELOG.md), [llms.txt](llms.txt), and the full Chinese guide in [README.md](README.md).
 
 ---
 
@@ -23,7 +23,7 @@ Start right now with this **30-second, zero-risk read-only checkup** (`ChatCut�
 ## 3 Field-Tested Moats Generic Prompts Cannot Copy
 
 1. **Anti-Misdeletion Director Layer (Sample First, Never Blindly Nuke Your Timeline)**: Three-tier risk classification + **20–60s representative sample approval locked by a 6-part fingerprint** before full-timeline expansion, protecting numbers, brand terms, and negations while delivering a **fully editable ChatCut timeline**.
-2. **Pro Post-Production Craft in One Sentence (WorkBuddy Majia Pro)**: Built-in **5-band vocal clarity equalization (EQ)**, **anti-pumping BGM auto-ducking** (`0.60s` breath bridging so music never pumps during short breaths), **`9:16` vertical `168–1330px` golden safe-band caption layout**, and **automatic tail-silence hallucination cleanup**.
+2. **Voice, Music and Vertical Captions by the Book (WorkBuddy Majia Pro)**: On request it proposes voice and background-music treatment by ear and applies what ChatCut currently exposes; vertical `9:16` captions are laid out after the spoken edit is final; suspicious closing captions are flagged and handled only after you confirm.
 3. **Cross-Week Column Preset & Brand Vocabulary Memory (`.majia-koubo/`, WorkBuddy Majia Pro)**: Remembers your cold-open hook preferences, pause tightness, `9:16` line-length limits, and error-prone brand terms across weeks (with diff confirmation before saving).
 
 ---
@@ -37,9 +37,9 @@ Start right now with this **30-second, zero-risk read-only checkup** (`ChatCut�
 | What You Need | `ChatCut口播 · 马甲实战Free` (`Majia Free` · This Repo) | `ChatCut口播 · 马甲实战Pro` (`Majia Pro` · WorkBuddy `¥9/month`) |
 | --- | --- | --- |
 | **Core Deliverable** | **30s read-only checkup table**: 3-tier edit & subtitle audit + 20–30s priority review window | **Sample-first timeline editing**: approve a 20–60s sample → full-video cleanup → editable ChatCut timeline |
-| **Voice & BGM Craft** | Flags long pauses and filler words in text/timestamps | **5-band vocal clarity EQ + smooth anti-pumping BGM auto-ducking** (verified by level & ear checks) |
-| **9:16 Vertical Captions** | Flags proper-noun/number doubts and possible tail phantom subtitles, and suggests word-for-word splits for `9:16` lines over 12 Chinese characters | **Full timeline caption placement**: enforces `9:16` vertical `168–1330px` safe band & strips tail-silence hallucinations |
-| **Weekly Creator Memory** | Stateless single-run checkup | **Cross-week column preset memory + checkpoint resume**: remembers hook habits, pause tightness & brand vocabulary |
+| **Voice & BGM** | Flags long pauses and filler words in text/timestamps | On request, proposes voice and music treatment by ear and applies what ChatCut currently exposes |
+| **9:16 Vertical Captions** | Flags proper-noun/number doubts and possible tail phantom subtitles, and suggests word-for-word splits for `9:16` lines over 12 Chinese characters | Lays out vertical captions after the edit is final without changing a word, re-checks numbers after cutting, and flags suspicious closing captions for your confirmation |
+| **Weekly Creator Memory** | Stateless single-run checkup | With your consent, saves a column preset (hook habits, pause tightness, line width, brand vocabulary) reused next time; can resume an unfinished edit |
 | **Where to Get It** | Free on SkillHub, ClawHub, and GitHub | **Open Tencent WorkBuddy → Skill Market → Search `马甲实战` or `ChatCut口播 · 马甲实战Pro` to subscribe** |
 
 ## Quick Start (Free 30-Second Read-Only Checkup)
