@@ -7,7 +7,7 @@ import { readFileSync, realpathSync } from 'node:fs';
 import process from 'node:process';
 import { pathToFileURL } from 'node:url';
 
-export const VERSION = '2.2.0';
+export const VERSION = '2.3.0';
 
 export const TAG_TEXT = '[文本可确认]';
 export const TAG_AUDIO = '[需回听]';
@@ -20,6 +20,7 @@ export const NO_TIMECODE_NOTE = '无时间码，停顿与语速需回听原声�
 export const BACK_TO_BACK_NOTE = '字幕首尾紧接，句间真实气口需结合原声或句内低语速判断';
 
 const DEFAULTS = Object.freeze({ pauseMs: 800, maxUnits: 12 });
+const isPortrait = (maxUnits) => maxUnits === DEFAULTS.maxUnits;
 const LONG_PAUSE_MS = 1500;
 const EMPHASIS_MAX = 600;
 const WINDOW_MAX_MS = 30_000;
@@ -186,6 +187,9 @@ function cnToNumber(raw) {
 const multiplier = (raw = '') =>
   Array.from(raw).reduce((acc, c) => acc * ({ 百: 100, 千: 1000, 万: 10_000, 亿: 100_000_000 })[c], 1);
 
+// 「个」后面紧跟的亿、万是数值的一部分；「三个亿万富翁」「两个万达广场」不是
+const GE_SCALE_RE = /^(?:亿(?!万)|万(?![一达科能事物象里岁古众家福豪宝分千]))/u;
+
 /** 抽取有事实意义的数字；「一个」「千万不要」「万一」「十分重要」这类非数字用法不算。 */
 function extractNumbers(text) {
   const out = [];
@@ -211,7 +215,7 @@ function extractNumbers(text) {
       if (/^[百千万亿]+$/.test(cn)) continue; // 「千万不要」「上万」
       if (cn === '万一' || (cn === '十' && /^分(?!之|钟)/.test(rest))) continue;
       if (cn === '一') {
-        if (!g.cord) continue;
+        if (!g.cord && !(g.cunit === '个' && GE_SCALE_RE.test(after))) continue;
       } else if (cn.length === 1 && !g.cunit) continue;
       item.value = cnToNumber(cn);
       item.unit = g.cunit ?? '';
@@ -219,13 +223,23 @@ function extractNumbers(text) {
       item.scaled = /[百千万亿]/.test(cn);
     }
     if (!Number.isFinite(item.value)) continue;
+    // 「三个亿」「3个亿」里的「个」不是量词，说的就是 3 亿
+    const scale = !item.ordinal && item.unit === '个' ? GE_SCALE_RE.exec(after)?.[0] : null;
+    if (scale) {
+      const money = /^(?:元|块钱|块)/u.exec(after.slice(1))?.[0] ?? '';
+      item.value *= multiplier(scale);
+      item.unit = money;
+      item.scaled = true;
+      item.length += 1 + money.length;
+      item.raw = text.slice(m.index, m.index + item.length).trim();
+    }
     out.push(item);
   }
   return out;
 }
 
 const NEGATION_EXCEPTIONS =
-  /[啊哦呃嗯额唉哎]不对|特别|区别|分别|级别|类别|性别|辨别|识别|个别|告别|别人|别的|别墅|别名|无论|无线|非常|除非|非洲|是非|未来|不过|不但|不仅|不光|不断|不管|不错|不好意思|差不多|了不起|对不起|[是要能会好对行]不[是要能会好对行]|有没有|沉没/gu;
+  /[啊哦呃嗯额唉哎]不对|特别|区别|分别|级别|类别|性别|辨别|识别|个别|告别|别人|别的|别墅|别名|无论|无线|非常|除非|非洲|是非|未来|不过|不但|不仅|不光|不断|不管|不错|不好意思|差不多|了不起|对不起|([是要能会好对行])不\1|有没有|沉没/gu;
 const NEGATION_RE =
   /(?:千万|绝对|绝|从来|并|根本|一定)?(?:不是|不要|不能|不会|不用|不该|不可以|不可|不得|不想|不在|没有|没|别|不|无|非|勿|未)/gu;
 
@@ -261,6 +275,10 @@ const HOMOPHONES = Object.freeze([
 
 const TIME = '(?:(\\d{1,3}):)?(\\d{1,2}):(\\d{2})(?:[,.](\\d{1,3}))?';
 const TIMING_RE = new RegExp(`^\\s*${TIME}\\s*-->\\s*${TIME}(?:\\s.*)?$`);
+// 输入法、编辑器常把 --> 自动改成 –> —> -> →：两头都是带毫秒的完整时间码时，照样当时间行读
+const FULL_TIME = '(\\d{1,3}):(\\d{1,2}):(\\d{2})[,.](\\d{1,3})';
+const LOOSE_TIMING_RE = new RegExp(`^\\s*${FULL_TIME}\\s*(?:[-–—−]{1,3}>|→|⟶)\\s*${FULL_TIME}(?:\\s.*)?$`);
+const LOOSE_ARROW_NOTE = '时间行的箭头不是标准的 -->（多半被输入法或编辑器自动改成了 –> 或 ->），已照常按时间码读取；导入剪辑软件前建议改回 -->';
 const ANNOTATION =
   '[（(\\[【]\\s*(?:停顿|静音|空白|沉默|留白|pause|silence)\\s*(?:约|大约)?\\s*(?:(\\d+(?:\\.\\d+)?)\\s*(毫秒|秒钟|秒|ms|sec|s))?\\s*[）)\\]】]';
 const ANNOTATION_RE = new RegExp(ANNOTATION, 'giu');
@@ -272,7 +290,7 @@ function toMs(h, m, s, frac) {
 }
 
 function parseTiming(line) {
-  const m = TIMING_RE.exec(line);
+  const m = TIMING_RE.exec(line) ?? LOOSE_TIMING_RE.exec(line);
   return m && { startMs: toMs(m[1], m[2], m[3], m[4]), endMs: toMs(m[5], m[6], m[7], m[8]) };
 }
 
@@ -351,7 +369,11 @@ function parseSrt(lines) {
   });
 }
 
-function parseVtt(lines) {
+// YouTube 自动字幕：行内带逐词时间（<00:00:00.500>），每句会在相邻几条里滚动着重复出现
+const ROLL_UP_RE = /<\d{1,2}:\d{2}(?::\d{2})?\.\d{3}>/;
+const ROLL_UP_NOTE = '这份 VTT 是滚动字幕（自动字幕常见：同一句会在相邻几条里重复显示），已把滚动重复的行去掉，每句只算一遍';
+
+function parseVtt(lines, notes = []) {
   const cues = [];
   let block = [];
   const flush = () => {
@@ -368,10 +390,23 @@ function parseVtt(lines) {
   };
   for (const line of lines) {
     if (line.trim()) block.push(line);
+    // 时间行后面紧跟着只有空格的一行，是这一条的占位行，不是条与条之间的空行
+    else if (line && block.length && parseTiming(block.at(-1))) continue;
     else flush();
   }
   flush();
-  return cues;
+  if (!lines.some((l) => ROLL_UP_RE.test(l))) return cues;
+  // 滚动字幕：每条的第一行是上一条的最后一行（原样再显示一遍），去掉它；剩不下新内容的过渡条整条不要
+  const fresh = [];
+  let lastLine = null;
+  for (const cue of cues) {
+    const shown = cue.lines.filter((l) => l.trim());
+    const rest = shown.length && shown[0].trim() === lastLine ? shown.slice(1) : shown;
+    if (shown.length) lastLine = shown.at(-1).trim();
+    if (rest.length) fresh.push({ ...cue, lines: rest });
+  }
+  if (fresh.length < cues.length || fresh.some((c, i) => c.lines.length !== cues[i]?.lines.filter((l) => l.trim()).length)) notes.push(ROLL_UP_NOTE);
+  return fresh;
 }
 
 function splitSentences(paragraph) {
@@ -813,18 +848,25 @@ export function parseTranscript(raw, options = {}) {
     try {
       data = JSON.parse(text);
     } catch (error) {
-      if (options.format === 'json') throw new Error(`JSON 解析失败：${error.message}`);
+      if (options.format === 'json') {
+        // 不把解析器的英文原话甩给用户
+        const where = /position (\d+)/.exec(error.message)?.[1];
+        const cutOff = /end of JSON input|Unterminated/i.test(error.message);
+        throw new Error(
+          `JSON 解析失败：${cutOff ? '内容不完整，像是导出到一半就断了' : `格式不对${where ? `（大约在第 ${Number(where) + 1} 个字符附近）` : ''}`}。请重新导出一份；或者把字幕另存成 SRT / TXT 再试`,
+        );
+      }
     }
     if (data !== undefined) {
       format = 'json';
       cues = parseJson(data, { pauseMs, maxUnits, splitWordRuns: options.splitWordRuns === true }, notes);
     }
   } else if (options.format === 'json') {
-    throw new Error('JSON 解析失败：内容不是 JSON');
+    throw new Error('JSON 里没有字幕内容：这个文件不是以 { 或 [ 开头的转写结果。请确认导出的是带文字和时间的识别结果；或者把字幕另存成 SRT / TXT 再试');
   }
   if (!cues && /^\s*WEBVTT(?:\s|$)/.test(text)) {
     format = 'vtt';
-    cues = parseVtt(lines);
+    cues = parseVtt(lines, notes);
   }
   if (!cues && isAss(text, lines)) {
     format = 'ass';
@@ -833,6 +875,7 @@ export function parseTranscript(raw, options = {}) {
   if (!cues && lines.some((l) => parseTiming(l))) {
     format = 'srt';
     cues = parseSrt(lines);
+    if (lines.some((l) => !TIMING_RE.test(l) && LOOSE_TIMING_RE.test(l))) notes.push(LOOSE_ARROW_NOTE);
   }
   if (!cues) {
     const timed = lines.filter((l) => LRC_LINE_RE.test(l)).length;
@@ -889,9 +932,46 @@ function fmtTime(ms) {
 }
 
 const fmtSeconds = (ms) => String(Number((ms / 1000).toFixed(2)));
-const clip = (text, n = 10) => (Array.from(text).length > n ? `${Array.from(text).slice(0, n).join('')}…` : text);
+// 截断处不能落在英文词或数字中间（「ChatCut」不能截成「Cha」，「2.5倍」不能截成「.5倍」）
+const inWord = (x, y) => /[A-Za-z0-9.%]/.test(x ?? '') && /[A-Za-z0-9.%]/.test(y ?? '');
+const WORD_SLACK = 12;
+/** 从 chars 的第 n 个字往后挪，直到不在英文词或数字中间；最多多带 WORD_SLACK 个字。 */
+function wholeWordEnd(chars, n) {
+  let end = Math.min(n, chars.length);
+  while (end > 0 && end < chars.length && end < n + WORD_SLACK && inWord(chars[end - 1], chars[end])) end += 1;
+  return end;
+}
+function clip(text, n = 10) {
+  const chars = Array.from(text);
+  if (chars.length <= n) return text;
+  const end = wholeWordEnd(chars, n);
+  return end >= chars.length ? text : `${chars.slice(0, end).join('')}…`;
+}
 
 const QUOTE_MAX = 60;
+const NEG_QUOTE_NEAR = 8;
+const NEG_QUOTE_FAR = 12;
+const NEG_QUOTE_WINDOW = 48;
+/**
+ * 否定词后面摘到哪里为止：剩下的半句不长就整个带上；有现成的气口（…之前、…而是）就停在气口；
+ * 否则至少带五个字、停在完整的词后面（词中间、数字和英文名中间都不停）。
+ */
+function negationScopeEnd(sentence, from, end) {
+  const stop = end + /^[^，。！？、；：,!?;]*/u.exec(sentence.slice(end, end + NEG_QUOTE_WINDOW))[0].length;
+  const count = (to) => Array.from(sentence.slice(end, to)).length;
+  if (stop < end + NEG_QUOTE_WINDOW && count(stop) <= NEG_QUOTE_NEAR) return stop;
+  // 只看否定词后面这一小段，长段落也不会越算越慢
+  const piece = simplify(sentence.slice(from, stop));
+  const costs = breakCosts(piece, Infinity);
+  const points = [...costs.keys()].map((p) => p + from).filter((p) => p > end).sort((a, b) => a - b);
+  const natural = points.find((p) => count(p) >= 2 && count(p) <= NEG_QUOTE_FAR - 2 && (BREAK_AFTER_RE.test(piece.slice(0, p - from)) || CLAUSE_START_RE.test(piece.slice(p - from))));
+  if (natural) return natural;
+  const whole = points.find((p) => count(p) >= 5 && count(p) <= NEG_QUOTE_FAR && costs.get(p - from) < 30);
+  if (whole) return whole;
+  if (stop < end + NEG_QUOTE_WINDOW && count(stop) <= NEG_QUOTE_FAR) return stop;
+  const tail = Array.from(sentence.slice(end, stop));
+  return end + tail.slice(0, wholeWordEnd(tail, 5)).join('').length;
+}
 const QUOTE_PAD = 15;
 /** 引用原句：太长时只截命中处，前后各留十几个字，省略的地方用「…」。from/to 是命中处在原句里的位置。 */
 function excerpt(text, from = 0, to = text.length) {
@@ -900,8 +980,6 @@ function excerpt(text, from = 0, to = text.length) {
   const after = Array.from(text.slice(to));
   const hit = Array.from(text.slice(from, to));
   const middle = hit.length > QUOTE_MAX ? `${hit.slice(0, 24).join('')}…${hit.slice(-24).join('')}` : hit.join('');
-  // 截断处别落在数字或英文词中间（「2.5倍」不能截成「.5倍」）
-  const inWord = (x, y) => /[A-Za-z0-9.%]/.test(x ?? '') && /[A-Za-z0-9.%]/.test(y ?? '');
   let head = Math.max(0, before.length - QUOTE_PAD);
   while (head > 0 && before.length - head < QUOTE_PAD + 10 && inWord(before[head - 1], before[head])) head -= 1;
   let tail = Math.min(after.length, QUOTE_PAD);
@@ -933,7 +1011,7 @@ function makeFinding(tier, kind, confidence, cues, fields) {
   return {
     tier,
     kind,
-    label: KIND_LABELS[kind],
+    label: fields.label ?? KIND_LABELS[kind],
     confidence,
     cueIndexes: [...new Set(cues.map((c) => c.index))],
     startMs,
@@ -950,11 +1028,30 @@ function makeFinding(tier, kind, confidence, cues, fields) {
 
 // ───────────────────────── 竖屏字宽与拆卡 ─────────────────────────
 
-const LATIN_SPAN_RE = /[A-Za-z0-9][A-Za-z0-9.+\-_/&'’@:]*[%％]?/g;
+const LATIN_TOKEN = "[A-Za-z0-9][A-Za-z0-9.+\\-_/&'’@:]*";
+const LATIN_SPAN_RE = new RegExp(`${LATIN_TOKEN}[%％]?`, 'g');
+// 用单个空格连着的几个英文词（Claude Code、Final Cut Pro）
+const LATIN_RUN_RE = new RegExp(`${LATIN_TOKEN}(?: ${LATIN_TOKEN})+`, 'g');
+// 拆卡时认的单位比抽数字时多：只用来保证「4685毫安时」「16英寸」「3个月」不被拆开，不影响数字核对
+const SPLIT_UNIT = `(?:毫安时|毫安|千瓦时|千瓦|立方米|英寸|赫兹|公斤|千克|毫克|毫升|厘米|毫米|千米|美金|美元|欧元|日元|港币|万元|亿元|像素|分贝|人次|个亿|个万|个月|个小时|${UNIT.slice(3, -1)})`;
 const NUMBER_SPAN_RE = new RegExp(
-  `(?:约|近|第)?\\d[\\d,.]*(?:\\s*(?:%|％|[百千万亿]+))?(?:\\s*${UNIT})?|(?:约|近|第)?(?:百分之)?${CN_NUM}+(?:点${CN_NUM}+)?${UNIT}?`,
+  `(?:约|近|第)?\\d(?:[\\d,.]*\\d)?(?:\\s*(?:%|％|[百千万亿]+(?!分之)))?(?:\\s*${SPLIT_UNIT})?|(?:约|近|第)?(?:百分之)?${CN_NUM}+(?:点${CN_NUM}+)?${SPLIT_UNIT}?`,
   'gu',
 );
+// 几个数字合起来才是一个意思：日期、满减、比例、范围
+const SPAN_NUM = `(?:\\d[\\d,.]*\\d|\\d|${CN_NUM}+)`;
+const COMPOUND_SPAN_RE = new RegExp(
+  [
+    `(?:\\d{2,4}年)?${SPAN_NUM}月${SPAN_NUM}[号日]`,
+    `满${SPAN_NUM}(?:元|块)?减${SPAN_NUM}(?:元|块)?`,
+    `${SPAN_NUM}比${SPAN_NUM}`,
+    `${SPAN_NUM}${SPLIT_UNIT}?[到至]${SPAN_NUM}${SPLIT_UNIT}?`,
+  ].join('|'),
+  'gu',
+);
+const isNameLike = (token) => /[A-Z\d]/.test(token);
+// 「999美金」「3.5%」「6个月」这种带度量单位的数已经说完整了；「50 家」「三个」后面多半还跟着它数的那个名词
+const MEASURE_END_RE = new RegExp(`(?:[%％]|(?!(?:家|个|条|次|人|位|店|张|款|单|件|层|步|种|类|页|集|期|句)$)${SPLIT_UNIT})$`, 'u');
 // 通用分词词典常不认识的行业词，拆卡时整词保留
 const TRADE_TERMS = '门店 直营店 加盟店 加盟商 单店 复购率 复购 客单价 私域 企微 坪效 人效 房租 样片 口播 竖屏 录屏 气口 盲目 扩店 开店'.split(' ');
 const TERM_SPAN_RE = new RegExp(
@@ -962,18 +1059,56 @@ const TERM_SPAN_RE = new RegExp(
   'gu',
 );
 const FUNCTION_CHAR_RE = /[我你他她它这那的了在把被对给跟和与就才都也很最是有要会能去来说看做让用]/u;
-const BREAK_AFTER_RE = /(?:之后|以后|之前|以前|的时候|的话|当中|来说)$/u;
+const BREAK_AFTER_RE = /(?:之后|以后|之前|以前|的时候|的话|当中|来说|的是)$/u;
+// 另起一句的连词
+const CLAUSE_START_RE = /^(?:但是|但|所以|因为|如果|而且|而是|其实|然后|结果)/u;
 const BREAK_BEFORE_RE =
   /^(?:但是|但|所以|因为|如果|而且|而是|其实|然后|发现|结果|只要|只有|还是|或者|不是|千万|在|把|为了|通过|最后|一定|可以|应该|需要|才|就|却|都是|不|没|别)/u;
 const ADJUNCT_RE = /^[在把对用拿按跟给为因从]/u;
+// 甩在行尾最别扭的字：介词、连词、「的」「是」和单字副词——它们得跟后面的话连着读
+const TRAILING_RE =
+  /(?:[到在把被对给跟和与从向往为将比而或及让于的是很最就才都也不没别这那每各某哪]|(?<![不重需主必只简摘纪概提扼首次想])要|(?<![不机社开年大协学聚约体])会|(?<![不功可性技智才只职效本])能|可以|应该|只要|只有|除了|为了|通过|按照|根据)$/u;
+const TRAILING_CONJ_RE = /(?:因为|所以|但是|可是|如果|虽然|然后|而且|并且|或者|还有|比如|例如|不过|那么|因此)$/u;
+// 同样的字收尾、但本身是完整实词的（现在、得到、总和、认为…），停在行尾没问题
+const TRAILING_OK_RE =
+  /(?:[现存实内外潜所自]在|[得达收遇做想看听找拿提感迟周签报赶轮]到|[一火]把|[总温平缓柔附饱共]和|[认成行以极人]为|[对相好占同环分出价配类无评攀]比|[服随顺]从|[方导倾意走趋定去动]向|[反绝面相核配派应]对|[等属位处善终大小高低]于|[普涉顾]及|[发交递留送供]给|[即必]将|[然反]而|目的|的是|[真确总正]是|[前以交过来]往)$/u;
+// 「该不该」「能不能」「有没有」这种正反问是一个整体
+const A_NOT_A_RE = /(\p{Script=Han})[不没]\1/gu;
 const NEG_OPEN_RE = /(?:不要|不能|不用|不该|不可以|不可|不会|别)$/u;
 
-function breakCosts(text) {
+function breakCosts(text, max) {
   const costs = new Map();
   // 先把数字单位、英文名、行业词摘出来再分词，免得「50 家门店」被切成「家门 / 店」
-  const fixed = [LATIN_SPAN_RE, NUMBER_SPAN_RE, TERM_SPAN_RE]
-    .flatMap((re) => Array.from(text.matchAll(re), (m) => [m.index, m.index + m[0].length]))
-    .sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+  const fixed = [LATIN_SPAN_RE, NUMBER_SPAN_RE, TERM_SPAN_RE, A_NOT_A_RE].flatMap((re) => Array.from(text.matchAll(re), (m) => [m.index, m.index + m[0].length]));
+  // 合起来的片段本身就超过一张卡时不硬保，免得整句拆不了
+  const keepWhole = (start, end) => {
+    if (end > start && measureLineUnits(text.slice(start, end)) <= max) fixed.push([start, end]);
+  };
+  const settled = new Set(); // 满减、比例说完的位置：后面可以直接断
+  for (const m of text.matchAll(COMPOUND_SPAN_RE)) {
+    keepWhole(m.index, m.index + m[0].length);
+    if (/^满|比/u.test(m[0])) settled.add(m.index + m[0].length);
+  }
+  const looseSpaces = []; // 普通英文词之间的空格：能不断就不断
+  for (const m of text.matchAll(LATIN_RUN_RE)) {
+    const tokens = [];
+    for (const t of m[0].matchAll(new RegExp(LATIN_TOKEN, 'g'))) tokens.push({ raw: t[0], start: m.index + t.index, end: m.index + t.index + t[0].length });
+    // 「每GB 5块钱」里的 5 属于后面的「块钱」，不跟前面的英文
+    if (/^[\d.,]+$/.test(tokens.at(-1).raw) && /^\p{Script=Han}/u.test(text.slice(tokens.at(-1).end))) tokens.pop();
+    let from = 0;
+    for (let k = 1; k <= tokens.length; k += 1) {
+      if (k < tokens.length && isNameLike(tokens[k].raw) && isNameLike(tokens[k - 1].raw)) continue;
+      if (k - from >= 2) keepWhole(tokens[from].start, tokens[k - 1].end);
+      if (k < tokens.length) looseSpaces.push(tokens[k].start);
+      from = k;
+    }
+  }
+  fixed.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+  // 直引号不分左右：第 1、3、5… 个算左引号
+  const openQuotes = new Set();
+  Array.from(text.matchAll(/"/g)).forEach((m, k) => {
+    if (k % 2 === 0) openQuotes.add(m.index);
+  });
   const addWords = (start, end) => {
     if (end <= start) return;
     if (wordSegmenter) {
@@ -1005,7 +1140,9 @@ function breakCosts(text) {
     const next = text.slice(pos);
     const spaced = prev.length < before.length;
     // 新卡不能以标点或空格开头，也不能把左引号孤零零留在上一张
-    if (/^[\s，。！？、；：）」』》】”’…—～·,!?;:%)]/u.test(next) || /[（「『《【“‘(]$/u.test(prev)) {
+    const closesQuote = next[0] === '"' && !openQuotes.has(pos);
+    const opensQuote = prev.endsWith('"') && openQuotes.has(prev.length - 1);
+    if (/^[\s，。！？、；：）」』》】”’…—～·,!?;:%)]/u.test(next) || /[（「『《【“‘(]$/u.test(prev) || closesQuote || opensQuote) {
       costs.delete(pos);
       continue;
     }
@@ -1015,19 +1152,30 @@ function breakCosts(text) {
     else if (/[…—～]$/u.test(prev)) cost = 2;
     else if (/、$/u.test(prev)) cost = 5;
     else if (spaced && /\p{Script=Han}$/u.test(prev) && /^\p{Script=Han}/u.test(next)) cost = 2;
-    else if (/^(?:[的地得了着过吗呢吧啊呀们么嘛]|之前|之后|以前|以后|时候|来说|当中)/u.test(next) || /[在把被对给跟和与很最就才都也不没别是]$/u.test(prev)) cost = 40;
+    // 新卡以「的、了、吗」开头最别扭，比把「的、在、所以」留在行尾还糟
+    else if (/^(?:[的地得了着过吗呢吧啊呀们么嘛]|[在给到成]了|之前|之后|以前|以后|时候|来说|当中)/u.test(next)) cost = 80;
+    // 连词留在行尾罚得轻一点：比拆开「千万不要盲目｜扩店」这种否定范围（12 + 15）要便宜
+    else if (TRAILING_CONJ_RE.test(prev)) cost = 25;
+    else if (TRAILING_RE.test(prev) && !TRAILING_OK_RE.test(prev)) cost = 40;
     else if (BREAK_AFTER_RE.test(prev) || BREAK_BEFORE_RE.test(next)) cost = 4;
+    // 「营业｜额的…」「奶茶｜店的…」：单个字后面跟着「的」，多半是前一个词的词尾
+    else if (cost < 30 && /\p{Script=Han}$/u.test(prev) && /^\p{Script=Han}的/u.test(next) && !FUNCTION_CHAR_RE.test(next[0])) cost = 30;
     else if (/[了着过]$/u.test(prev)) cost = 22;
+    // 引号里的话尽量整句放一张：左引号前是个不错的断点
+    if (cost > 3 && (/^[“「『《]/u.test(next) || (next[0] === '"' && openQuotes.has(pos))) && /[\p{L}\p{N}]$/u.test(prev)) cost = 3;
     costs.set(pos, cost);
   }
+  for (const pos of looseSpaces) if (costs.has(pos)) costs.set(pos, Math.max(costs.get(pos), 22));
 
   const forbidInside = (start, end) => {
     for (let i = start + 1; i < end; i += 1) costs.delete(i);
   };
   for (const [start, end] of fixed) {
     forbidInside(start, end);
-    // 「50 家｜门店」读着别扭，数量词尽量带上后面的名词
-    if (text.slice(start, end) !== '一个' && /\d|百分|[一二两三四五六七八九十百千万亿]/u.test(text.slice(start, end)) && /^\p{Script=Han}/u.test(text.slice(end)) && costs.get(end) === 12) costs.set(end, 22);
+    // 「50 家｜门店」读着别扭，数量词尽量带上后面的名词；「999美金｜内存」「6月30号｜一共」这种说完整了的不用
+    const piece = text.slice(start, end);
+    const counted = /\d|百分|[一二两三四五六七八九十百千万亿]/u.test(piece) && !MEASURE_END_RE.test(piece) && !settled.has(end);
+    if (piece !== '一个' && counted && /^\p{Script=Han}/u.test(text.slice(end)) && costs.get(end) === 12) costs.set(end, 22);
   }
   for (const { raw, index } of extractNegations(text)) {
     const end = index + raw.length;
@@ -1039,14 +1187,69 @@ function breakCosts(text) {
     }
     // 否定的对象尽量与否定词同卡，遇到标点即止
     const scope = /^[^，。！？、；：,!?;]{0,5}/u.exec(tail)[0].length;
-    for (let i = end + 1; i < end + scope; i += 1) if (costs.has(i)) costs.set(i, costs.get(i) + 15);
+    for (let i = end + 1; i < end + scope; i += 1) {
+      if (!costs.has(i)) continue;
+      // 「不知道的是｜…」「不是因为难｜而是…」：否定的内容到这里已经说完
+      if (BREAK_AFTER_RE.test(text.slice(0, i)) || CLAUSE_START_RE.test(text.slice(i))) break;
+      costs.set(i, costs.get(i) + 15);
+    }
   }
   return costs;
 }
 
 /**
+ * 能整句放进一张卡的分句不从中间拆：先按句号、逗号、气口空格分，放得下的分句里面的断点一律加重罚分
+ * （只有为了不留一个字的孤卡才会用到）；放不下的分句再按顿号、引号分一次，仍放不下的才照常用词间断点。
+ */
+function sealClauses(text, costs, max) {
+  const points = [...costs.keys()].sort((a, b) => a - b);
+  const base = points.map((p) => costs.get(p));
+  // points[lo..hi) 是 (from, to) 里面的断点
+  const seal = (lo, hi, from, to, limit) => {
+    let start = from;
+    let first = lo;
+    for (let k = lo; k <= hi; k += 1) {
+      if (k < hi && base[k] > limit) continue;
+      const end = k === hi ? to : points[k];
+      if (measureLineUnits(text.slice(start, end)) <= max) {
+        for (let m = first; m < k; m += 1) costs.set(points[m], base[m] + SEALED_COST);
+      } else if (limit < CLAUSE_INNER_COST) seal(first, k, start, end, CLAUSE_INNER_COST);
+      start = end;
+      first = k + 1;
+    }
+  };
+  seal(0, points.length, 0, text.length, CLAUSE_COST);
+}
+const CLAUSE_COST = 2; // 句号、逗号、冒号、破折号、汉字之间的空格
+const CLAUSE_INNER_COST = 5; // 顿号、左引号
+const SEALED_COST = 50;
+const LONELY_COST = 150;
+const EDGE_CHAR_RE = new RegExp(`[\\s${CJK_PUNCT}]`, 'u');
+
+/** 每个位置之前的累计字宽：算任意一段的宽度不用再逐字量。行首行尾的空格与中文标点不计，口径同 measureLineUnits。 */
+function widthTable(source) {
+  const sums = new Array(source.length + 1).fill(0);
+  let at = 0;
+  let total = 0;
+  for (const g of graphemes(source)) {
+    for (let k = 1; k < g.length; k += 1) sums[at + k] = total;
+    at += g.length;
+    total += graphemeUnits(g);
+    sums[at] = total;
+  }
+  const edge = Array.from(source, (ch) => EDGE_CHAR_RE.test(ch));
+  return (from, to) => {
+    let [start, end] = [from, to];
+    while (start < end && edge[start]) start += 1;
+    while (end > start && edge[end - 1]) end -= 1;
+    return sums[end] - sums[start];
+  };
+}
+
+/**
  * 把超长字幕拆成多张卡。只选断点，不增删改任何字符：cards.join('') === 原文。
  * 每张卡都 <= maxUnits；若不拆断专名或数字就做不到，返回空数组交人工处理。
+ * 每个分句都放得下时只在标点处断（宁可多一张卡）；分句本身超长才在分句里面断。
  */
 export function splitCaptionUnits(text, options = {}) {
   const source = String(text ?? '');
@@ -1058,28 +1261,55 @@ export function splitCaptionUnits(text, options = {}) {
   }
   if (measureLineUnits(source) <= max) return [source];
 
-  const costs = breakCosts(simplify(source));
+  const costs = breakCosts(simplify(source), max);
+  sealClauses(source, costs, max);
   const points = [0, ...[...costs.keys()].sort((a, b) => a - b), source.length];
-  const best = points.map(() => ({ cost: Infinity, from: -1 }));
-  best[0].cost = 0;
-  for (let i = 0; i < points.length - 1; i += 1) {
-    if (best[i].cost === Infinity) continue;
-    for (let j = i + 1; j < points.length; j += 1) {
-      const width = measureLineUnits(source.slice(points[i], points[j]));
-      if (width > max) {
-        if (width > max + 300) break;
-        continue;
+  const solve = (widthOf) => {
+    const best = points.map(() => ({ cost: Infinity, from: -1 }));
+    best[0].cost = 0;
+    for (let i = 0; i < points.length - 1; i += 1) {
+      if (best[i].cost === Infinity) continue;
+      // 这张卡是不是从分句中间起头
+      const startsMidway = i > 0 && costs.get(points[i]) > CLAUSE_COST;
+      for (let j = i + 1; j < points.length; j += 1) {
+        const width = widthOf(points[i], points[j]);
+        if (width > max) {
+          if (width > max + 300) break;
+          continue;
+        }
+        const slack = (max - width) / max;
+        // 只剩一个字的孤卡（「好,」「的。」）读起来最别扭，除非别无选择
+        const card = source.slice(points[i], points[j]);
+        const lonely = (card.match(/[\p{L}\p{N}]/gu) ?? []).length <= 1;
+        // 一张卡里跨了句号或逗号、结尾又停在半句上：说明有现成的标点没用上
+        const body = card.trimEnd();
+        const cutsMidway = !/[，。！？；：、,!?;…”’」』）)"]$/u.test(body);
+        let crossed = 0;
+        if (cutsMidway) {
+          if (/[。！？!?；;][”’」』）)"]*\s*[\p{L}\p{N}“「『"]/u.test(body)) crossed = 9;
+          else if (/[，,：:][”’」』）)"]*\s*[\p{L}\p{N}“「『"]|\p{Script=Han}\s+\p{Script=Han}/u.test(body)) crossed = 3;
+          // 前一句的尾巴、标点、后一句的开头挤在一张卡里：两头都是半句，读起来最碎
+          if (crossed && startsMidway) crossed += 20;
+        } else if (/[。！？!?；;][”’」』）)"]*\s*[\p{L}\p{N}“「『"][^。！？!?；;]*[，、：,:]$/u.test(body)) {
+          // 「…别超预算；第三，」：上一句说完了，又带上下一句的开头
+          crossed = 16;
+        }
+        // 两三个字的短卡：整个分句就这么短（「你要知道，」）没关系，从长句里掰下来的一小截才别扭
+        const short = width < 300 ? (startsMidway || cutsMidway ? 20 : 8) : 0;
+        const cardCost = 3 + slack * slack * 4 + short + (lonely ? LONELY_COST : 0) + crossed + (width === 0 ? 100 : 0);
+        const total = best[i].cost + cardCost + (costs.get(points[j]) ?? 0);
+        if (total < best[j].cost) best[j] = { cost: total, from: i };
       }
-      const slack = (max - width) / max;
-      const cardCost = 3 + slack * slack * 4 + (width < 300 ? 8 : 0) + (width === 0 ? 100 : 0);
-      const total = best[i].cost + cardCost + (costs.get(points[j]) ?? 0);
-      if (total < best[j].cost) best[j] = { cost: total, from: i };
     }
-  }
-  if (best.at(-1).cost === Infinity) return [];
-  const cards = [];
-  for (let j = points.length - 1; j > 0; j = best[j].from) cards.unshift(source.slice(points[best[j].from], points[j]));
-  return cards;
+    if (best.at(-1).cost === Infinity) return [];
+    const cards = [];
+    for (let j = points.length - 1; j > 0; j = best[j].from) cards.unshift(source.slice(points[best[j].from], points[j]));
+    return cards;
+  };
+  // 先用累计字宽快算；结果再逐张用 measureLineUnits 核一遍，对不上就退回逐张实量
+  const quick = solve(widthTable(source));
+  if (quick.length && quick.every((card) => measureLineUnits(card) <= max)) return quick;
+  return solve((from, to) => measureLineUnits(source.slice(from, to)));
 }
 
 const showCards = (cards) =>
@@ -1090,6 +1320,8 @@ export function detectLineWidth(input, options = {}, context = {}) {
   const { cues } = asTranscript(input, options);
   const maxUnits = options.maxUnits ?? DEFAULTS.maxUnits;
   const max = Math.round(maxUnits * 100);
+  // 默认的 12 个字宽是按 9:16 竖屏定的；用户自己调过上限（比如横屏）就不再说「竖屏」
+  const portrait = isPortrait(maxUnits);
   const kept = new Map();
   for (const f of context.retakes ?? []) {
     if (f.kind === 'failed_retake' && f.details?.keptText) kept.set(f.cueIndexes[0], f.details.keptText);
@@ -1111,6 +1343,7 @@ export function detectLineWidth(input, options = {}, context = {}) {
             reason: `${which}约 ${fmtUnits(units)} 个字宽，贴近 ${maxUnits} 个字的上限`,
             minor: true,
             details,
+            ...(portrait ? {} : { label: '单行临界' }),
           }),
         );
         return;
@@ -1132,8 +1365,11 @@ export function detectLineWidth(input, options = {}, context = {}) {
         makeFinding(3, 'line_overlong', TAG_TEXT, [cue], {
           quote: unsplit ? `${clip(line, 30)}（这一行共 ${Array.from(line).length} 个字）` : line,
           suggestion,
-          reason: `${which}约 ${fmtUnits(units)} 个字宽，超过竖屏 ${maxUnits} 个字的上限，容易缩字或撞上右侧按钮`,
+          reason: portrait
+            ? `${which}约 ${fmtUnits(units)} 个字宽，超过竖屏 ${maxUnits} 个字的上限，容易缩字或撞上右侧按钮`
+            : `${which}约 ${fmtUnits(units)} 个字宽，超过你设的单行 ${maxUnits} 个字宽的上限，容易缩字或排不下`,
           details: { ...details, cards, ...(afterCut ? { splitTarget: afterCut } : {}), ...(unsplit ? { needsSentenceBreak: true } : {}) },
+          ...(portrait ? {} : { label: '单行超长' }),
         }),
       );
     });
@@ -1249,7 +1485,7 @@ export function detectPauses(input, options = {}) {
 
 const DELIM_RE = /[，。！？；：、!?;…\n]|—+|,(?!\d)|\.(?=\s|$)|:(?!\d)/uy;
 const STRONG_MARKER_RE =
-  /(?:[呃嗯啊哦唉哎额][，、,\s]*)+(?:不对不对|不对(?![称劲等外口])|不是不是|说错了|讲错了|重来|重新来|再来(?:一遍|一次))|(?:不对不对|我?(?:说|讲)错了|口误|我?重(?:来|说)(?:一遍|一次|一下)?|重新来(?:一遍|一次)?|再来(?:一遍|一次)|重录)(?=[，。！？；：、!?;,\s]|$)/uy;
+  /(?:[呃嗯啊哦唉哎额][，、,\s]*)+(?:不对不对|不对(?![称劲等外口])|不是不是|说错了|讲错了|重来|重新来|再来(?:一遍|一次))|(?:不对不对|我?(?:说|讲)错了|口误|我?重(?:来|说)(?:一遍|一次|一下)?|重新来(?:一遍|一次)?|再来(?:一遍|一次)|重录)(?=[，。！？；：、!?;,\s]|$|重来|重说|重新来|再来一|重录)/uy;
 // 无标点字幕里「不对是开了13家」「不对500家」这种开头的改口，后面直接跟着更正内容
 const WEAK_MARKER_RE = /(?:不对|等一下|等等)(?=[，。！？；：、!?;,\s]|$)|不对(?=是|应该|\s*\d|[零一二两三四五六七八九十百千万])/uy;
 // 句中、句尾的改口：没有标点时它不会出现在分句开头
@@ -1258,12 +1494,15 @@ const MID_SURE_MARKER_RE = new RegExp(
   `(?:不对不对|我(?:刚才|刚刚|上面|前面)?(?:说|讲)错了|口误了?)(?=[，。！？；：、!?;,\\s]|$|${FIX_LEAD})`,
   'uy',
 );
-const MID_TAIL_MARKER_RE = /(?:(?:说|讲)错了|(?<![严卷能以头想要再得会新山])重(?:来|说)(?:一遍|一次|一下)?|重新来(?:一遍|一次)?|再来(?:一遍|一次)|重录)(?=[，。！？；：、!?;,\s]|$)/uy;
+const MID_TAIL_MARKER_RE = /(?:(?:说|讲)错了|(?<![严卷能以头想要再得会新山])重(?:来|说)(?:一遍|一次|一下)?|重新来(?:一遍|一次)?|再来(?:一遍|一次)|重录)(?=[，。！？；：、!?;,\s]|$|重来|重说|重新来|再来一|重录)/uy;
+// 「说错了重来」：标记后面还跟着的那几个「重来」不算重说的内容
+const RESTART_WORDS_RE = /^(?:(?:重新来|重来|重说|再来|重录)(?:一遍|一次|一下)?)+/u;
 // 「如果我说错了」「他说错了」不是本人当场改口
 const NOT_SELF_FIX_RE =
   /(?:如果|要是|万一|一旦|怕|就算|即使|只要|哪里|是否|有没有|会不会|别|不要|没有?|不会|容易|可能|谁|你们?|他们?|她们?|别人|人家)(?:我们?)?$/u;
-const VOCAL_FILLER_RE = /[呃嗯唔]+/uy;
-const EDGE_FILLER_RE = /(?:额+(?![度外头定])|啊+(?=[，。！？、,\s]|$)|(?:那个|这个)(?=[，。！？、,\s]|$))/uy;
+// 「唔」后面紧跟着字时是粤语的「不」（唔好、唔知），「额滴」「额们」是方言的「我」，都不是语气词
+const VOCAL_FILLER_RE = /(?:[呃嗯]|唔(?!\p{Script=Han}))+/uy;
+const EDGE_FILLER_RE = /(?:额+(?![度外头定滴们])|啊+(?=[，。！？、,\s]|$)|(?:那个|这个)(?=[，。！？、,\s]|$))/uy;
 const AFTER_VOCAL_RE = /(?:那个|这个)(?=[，。！？、,\s]|$|我|你|他|今天|就|其实|大家|然后)/uy;
 
 const normalize = (text) => simplify(text).replace(/[^\p{L}\p{N}]/gu, '').toLowerCase();
@@ -1320,7 +1559,10 @@ function clauseStream(cues) {
       const tail = at(MID_TAIL_MARKER_RE);
       if (!tail) return undefined;
       const before = normalize(head);
-      const next = normalize(text.slice(i + tail.length)) || normalize(cues.slice(cuePos + 1).find((c) => c.kind === 'speech')?.spoken ?? '');
+      const next =
+        normalize(text.slice(i + tail.length)).replace(RESTART_WORDS_RE, '') || normalize(cues.slice(cuePos + 1).find((c) => c.kind === 'speech')?.spoken ?? '');
+      // 「失败了就重来，失败了就重来」：后一遍连「重来」也照说，说明它是台词，不是改口
+      if (before && next.startsWith(before + normalize(tail))) return undefined;
       const echo = compare(before, next.slice(0, before.length + 4));
       return echo.lcp >= 3 || (echo.minLen >= 4 && echo.sim >= 0.6) ? tail : undefined;
     };
@@ -1421,7 +1663,9 @@ const isCompleteShort = (norm) => ANSWER_RE.test(norm) || isEmphaticPhrase(norm)
 
 // 能单独当一个词说的常用单字；其余单字后面跟着同字开头的词，基本就是卡顿
 const SOLO_CHAR_RE =
-  /^[来去走看听说想等停快慢买卖做吃喝要有没是对好行能会人钱水饭车房店货价量路门书茶酒菜肉鱼家国年月日天地山花草树米面油盐糖奶药病笔纸灯床桌椅手脚头脸眼嘴心爱恨怕累忙穷富贵大小多少高低长短新旧冷热早晚上下左右前后里外东南西北男女老爸妈哥姐弟妹您她它也都还又再才只不]$/u;
+  /^[来去走看听说想等停快慢买卖做吃喝要有没是对好行能会人钱水饭车房店货价量路门书茶酒菜肉鱼家国年月日天地山花草树米面油盐糖奶药病笔纸灯床桌椅手脚头脸眼嘴心爱恨怕累忙穷富贵大小多少高低长短新旧冷热早晚上下左右前后里外东南西北男女老爸妈哥姐弟妹您她它也都还又再才只不哎哇嗨喂嘿哈咦哟噢欸诶唉哦啊呀嗯]$/u;
+// 可能是在报序号：「一、一定要…二、二次复购…」「A、AI 工具」
+const ENUM_CHAR_RE = /^[一二三四五六七八九十甲乙丙丁a-z\d]$/u;
 
 function firstWord(text) {
   if (!wordSegmenter) return '';
@@ -1437,6 +1681,23 @@ const flipsOpposite = (a, b) =>
   OPPOSITES.some(([x, y]) => [[x, y], [y, x]].some(([p, q]) => a.includes(p) && !a.includes(q) && b.includes(q) && !b.includes(p)));
 
 const ENDS_WITH_PUNCT_RE = /[。！？!?…；;，、,]\s*$/u;
+
+/**
+ * 只隔着语气词的两句：后一句是不是把前一句重新说了一遍（删掉前一句不丢内容）。
+ * 前一句没说完、或它的字按顺序都还在后一句里、或两句头尾都一样只是中间换了个说法，才算；
+ * 一样长只换一两个字（做产品要用心 / 做服务要用心）、结尾换成别的内容的，可能是排比或对照。
+ */
+function restates(a, b, rel) {
+  if (rel.lcp < 2 || rel.sameLenSwap) return false;
+  if (isDangling(a) || rel.cover === 1) return true;
+  const x = Array.from(a).slice(rel.lcp);
+  const y = Array.from(b).slice(rel.lcp);
+  let tail = 0;
+  while (tail < x.length && tail < y.length && x[x.length - 1 - tail] === y[y.length - 1 - tail]) tail += 1;
+  if (tail < 2) return false;
+  const [mine, theirs] = [x.slice(0, x.length - tail), y.slice(0, y.length - tail)];
+  return mine.length <= 1 || lcs(mine, theirs) >= 2;
+}
 
 /** 「三万，三万五」「百分之十，百分之十五」字面上是前缀，数却不是同一个。 */
 function numberGrows(aRaw, bRaw) {
@@ -1487,11 +1748,19 @@ const PAIR_ANCHORS = ['有的', '有些', '有人', '要么', '一边', '或者'
 function parallelGroups(stream) {
   const clauses = stream.filter((s) => s.type === 'clause');
   const groups = [];
-  const strongBetween = (a, b) => stream.slice(stream.indexOf(a) + 1, stream.indexOf(b)).some((s) => s.type === 'marker');
+  // 位置都先记下来：上万句的稿子里不能每次都从头找
+  const at = new Map(stream.map((s, i) => [s, i]));
+  const order = new Map(clauses.map((c, i) => [c, i]));
+  const firstGroup = new Map(); // 分句 → 它所在的最靠前的那一组
+  const strongBetween = (a, b) => stream.slice(at.get(a) + 1, at.get(b)).some((s) => s.type === 'marker');
   const add = (members, name) => {
-    const prev = groups.find((g) => g.members.some((m) => members.includes(m)));
-    if (prev) prev.members = clauses.filter((c) => prev.members.includes(c) || members.includes(c));
-    else groups.push({ members, name });
+    // 已经有一组含其中某一句：并进最靠前的那一组
+    const found = members.map((m) => firstGroup.get(m)).filter((k) => k !== undefined);
+    const k = found.length ? Math.min(...found) : groups.push({ set: new Set(), name }) - 1;
+    for (const m of members) {
+      groups[k].set.add(m);
+      if (!firstGroup.has(m) || firstGroup.get(m) > k) firstGroup.set(m, k);
+    }
   };
   clauses.forEach((a, i) => {
     if (/越(?!来).{1,6}越/u.test(a.norm)) {
@@ -1509,7 +1778,7 @@ function parallelGroups(stream) {
         }
         if (/^(?:而是|而在于|是因为|靠的是|是)/u.test(b.norm)) {
           // 「不对是开了13家」是改口后的更正，不是「不是…而是…」的后半句
-          if (stream[stream.indexOf(b) - 1]?.type !== 'weak_marker') add([a, b], '不是…而是…');
+          if (stream[at.get(b) - 1]?.type !== 'weak_marker') add([a, b], '不是…而是…');
           break;
         }
       }
@@ -1530,7 +1799,7 @@ function parallelGroups(stream) {
       if (compare(a.norm, b.norm).restOverlap < 0.5) add([a, b], `${anchor}…${anchor}…`);
     }
   });
-  return groups;
+  return groups.map(({ set, name }) => ({ members: [...set].sort((x, y) => order.get(x) - order.get(y)), name }));
 }
 
 function sliceStream(from, to, cues) {
@@ -1544,6 +1813,13 @@ function sliceStream(from, to, cues) {
     .map((piece) => piece.trim())
     .filter(Boolean)
     .join(' / ');
+}
+
+// 一组排比有几十上百句时（逐条编号的长清单），引用只列头尾
+const GROUP_QUOTE_MAX = 8;
+function groupQuote(members) {
+  const q = (list) => list.map((c) => `「${c.raw}」`).join('');
+  return members.length <= GROUP_QUOTE_MAX ? q(members) : `${q(members.slice(0, 5))}…${q(members.slice(-2))}（共 ${members.length} 句）`;
 }
 
 const KEPT_TEXT_MAX = 200;
@@ -1678,10 +1954,11 @@ export function detectRetakes(input, options = {}) {
       }
 
       if (same) {
-        if (hesitant) actRetake(TAG_TEXT, { sameValue });
+        // 中间只有一句「等一下」「不对」时，它可能就是台词（「别急，等一下，别急」），不当成明确的改口
+        if (hes.strong || hes.filler) actRetake(TAG_TEXT, { sameValue });
         else if (!short) act('failed_retake', isHanging(a.norm) || (NEEDS_MORE_RE.test(a.norm) && !CLOSED_RE.test(a.norm)) ? TAG_TEXT : TAG_AUDIO, { why: 'twice', sameValue });
         else if (isHanging(a.norm)) act('failed_retake', TAG_TEXT, { why: 'twice', sameValue });
-        else if (isCompleteShort(a.norm) || !isOpenEnded(a.norm)) act('emphasis_protected', TAG_TEXT);
+        else if (!hes.weak && (isCompleteShort(a.norm) || !isOpenEnded(a.norm))) act('emphasis_protected', TAG_TEXT);
         else act('repeat_candidate', TAG_AUDIO, { echo: true }); // 「我们要，我们要」：像卡壳，也可能是强调
         break;
       }
@@ -1695,6 +1972,13 @@ export function detectRetakes(input, options = {}) {
         if (a.norm.length === 1 && !/[我你他这那就]/u.test(a.norm)) {
           // 「销、销售额」：一个字刚出口就卡住。「水、水果、蔬菜」是并列，「来，来看这张图」是招呼
           if (ANSWER_RE.test(a.norm) || listed) continue;
+          if (ENUM_CHAR_RE.test(a.norm)) {
+            // 前后还有别的序号（一、…二、…）就是在分点讲；只有孤零零一个时请人回听，不敢断定是卡壳
+            const numbered = clauses.slice(Math.max(0, i - 6), i + 8).some((c) => c !== a && c.norm !== a.norm && ENUM_CHAR_RE.test(c.norm));
+            if (numbered) continue;
+            act('failed_retake', TAG_AUDIO, { why: 'stutter' });
+            break;
+          }
           if (SOLO_CHAR_RE.test(a.norm)) {
             // 本身能单说的字，只有用顿号隔开、后面明显接成长词时才请人回听
             if (b.delimBefore !== '、' || extra < 2) continue;
@@ -1768,14 +2052,32 @@ export function detectRetakes(input, options = {}) {
         break;
       }
       if (similar || marked) {
-        // 只有普通「不对」时，可能是自问自答，留给人耳判断
-        if (hes.strong || hes.filler) actRetake(TAG_TEXT);
-        else act('repeat_candidate', TAG_AUDIO);
+        if (hes.strong) {
+          // 改口后只补了后半截（「…在杭州，啊不对，在苏州」）或接的是另一句话：整句删前一句会丢字，范围留给人耳定
+          if (rel.lcp < 2 && rel.bLen < rel.aLen) continue;
+          actRetake(TAG_TEXT);
+        } else if (hes.filler) {
+          // 只隔着一个「呃」：后一句得真的把前一句重新说完整了才算重说；句式相同、内容不同的仍可能是排比
+          if (restates(a.norm, b.norm, rel) && !mirrored) actRetake(TAG_TEXT);
+          else act('repeat_candidate', TAG_AUDIO, { rephrase: true });
+        } else act('repeat_candidate', TAG_AUDIO); // 只有普通「不对」时，可能是自问自答，留给人耳判断
         break;
       }
       if (hes.filler && anchored) {
         act('repeat_candidate', TAG_AUDIO, { rephrase: true });
         break;
+      }
+      const weakRaw = hes.weak && adjacent ? hes.items.find((s) => s.type === 'weak_marker').raw : '';
+      if (weakRaw.includes('不对')) {
+        // 「我叫老陈，不对，我叫老张」「周三上线，不对，周四上线」：短句只换了一两个字
+        const swapsWhole = rel.sameLenSwap && rel.lcp >= 1 && rel.aLen >= 3;
+        // 「我们公司在杭州，不对，在苏州」：后一句只更正了前一句的结尾
+        const tail = Array.from(a.norm).slice(-rel.bLen).join('');
+        const fixesTail = rel.bLen >= 3 && rel.bLen < rel.aLen && tail[0] === b.norm[0] && compare(tail, b.norm).sameLenSwap;
+        if (swapsWhole || fixesTail) {
+          act('repeat_candidate', TAG_AUDIO, { weakFix: weakRaw, ...(swapsWhole ? {} : { fixedTail: a.raw.slice(-tail.length) }) });
+          break;
+        }
       }
     }
   }
@@ -1893,13 +2195,19 @@ export function detectRetakes(input, options = {}) {
       } else if (action.echo) {
         suggestion = `回听连说两遍的「${a.raw}」：是卡壳重说就只留一遍，是有意强调就都保留`;
         reason = '短短一句连说了两遍，只看文字分不清是卡壳还是强调';
+      } else if (action.weakFix && action.fixedTail) {
+        suggestion = `回听「${a.raw}」和「${b.raw}」：确是改口，就删掉前一句里说错的那一截和「${action.weakFix}」，以后一句为准；是自问自答就都保留`;
+        reason = `后一句像是只更正了前一句的结尾，中间夹着一句「${action.weakFix}」，但只看文字分不清是改口还是自问自答`;
+      } else if (action.weakFix) {
+        suggestion = `回听「${a.raw}」和「${b.raw}」：确是改口就删前一句和「${action.weakFix}」、保留后一句；是自问自答或开玩笑就都保留`;
+        reason = `两句只差一两个字，中间夹着一句「${action.weakFix}」，像是改口，但只看文字分不清是改口还是自问自答`;
       }
       findings.push(
         makeFinding(1, 'repeat_candidate', TAG_AUDIO, span, {
           quote,
           suggestion,
           reason,
-          details: { ...base, removedCandidate: a.raw },
+          details: { ...base, removedCandidate: action.fixedTail ?? a.raw },
         }),
       );
     } else if (action.type === 'number_or_polarity_contrast') {
@@ -1942,7 +2250,7 @@ export function detectRetakes(input, options = {}) {
     const b = group.members.at(-1);
     findings.push(
       makeFinding(0, 'parallelism_protected', TAG_TEXT, cuesBetween(a, b, cues), {
-        quote: group.members.map((c) => `「${c.raw}」`).join(''),
+        quote: groupQuote(group.members),
         suggestion: '保留，不按重说处理',
         reason: `「${group.name}」是有意的句式`,
         details: { pattern: group.name },
@@ -1974,13 +2282,20 @@ export function detectRetakes(input, options = {}) {
           }),
         );
       } else {
+        // 「这些钱是老板的老板的钱你别动」：前一个「老板的」正好给上一句收尾，多半是两句话首尾相接
+        const closesSentence = phrase && /是.{1,8}的$/u.test(normalize(clause.raw.slice(0, at + unit.length)));
+        // 「可以可以没问题」：句首连说的应答词，可能是连声答应
+        const answering = !clause.raw.slice(0, at).trim() && ANSWER_RE.test(normalize(unit));
+        const sure = !loose && !closesSentence && !answering && (isDangling(simplify(unit)) || unit.length <= 2);
+        let reason = '同一个词或半句当场连说，属于卡壳';
+        if (loose) reason = '同一个词连说了两遍，多半是卡壳；但这段文字没有标点，也可能正好是两句话的交界，下刀前听一下';
+        else if (closesSentence) reason = `同一个词连说了两遍，但前一个「${unit}」正好能给上一句话收尾，可能是两句话首尾相接，不一定是卡壳`;
+        else if (answering) reason = `「${unit}」单独就能成句，句首连说两遍可能是卡壳，也可能是连声应答`;
         findings.push(
-          makeFinding(1, 'failed_retake', !loose && (isDangling(simplify(unit)) || unit.length <= 2) ? TAG_TEXT : TAG_AUDIO, [clause.cue], {
+          makeFinding(1, 'failed_retake', sure ? TAG_TEXT : TAG_AUDIO, [clause.cue], {
             quote,
-            suggestion: `「${whole}」只留一遍「${unit}」`,
-            reason: loose
-              ? '同一个词连说了两遍，多半是卡壳；但这段文字没有标点，也可能正好是两句话的交界，下刀前听一下'
-              : '同一个词或半句当场连说，属于卡壳',
+            suggestion: closesSentence || answering ? `回听「${whole}」：确是卡壳就只留一遍「${unit}」，否则都保留` : `「${whole}」只留一遍「${unit}」`,
+            reason,
             details: { removed: whole.slice(0, whole.length - unit.length), kept: unit },
           }),
         );
@@ -2080,21 +2395,30 @@ export function detectProtectedTerms(input, options = {}) {
     }
 
     const words = [];
+    const shown = []; // 给人看的摘录：同样的位置，但带到完整的词为止
     let strong = false;
     for (const sentence of text.split(/(?<=[。！？!?])/u)) {
       const negations = extractNegations(sentence);
-      words.push(...negations.map((n) => sentence.slice(n.index, n.index + n.raw.length + 5).replace(/[，。！？、；：,!?;].*$/u, '').trim()));
+      for (const n of negations) {
+        // 否定词连同后面几个字一起摘出来（用稿子里的原字）；遇到标点即止，英文词和数字要带完整
+        const end = n.index + n.raw.length;
+        const tail = Array.from(sentence.slice(end).replace(/[，。！？、；：,!?;][^]*$/u, ''));
+        words.push((sentence.slice(n.index, end) + tail.slice(0, wholeWordEnd(tail, 5)).join('')).trim());
+        shown.push(sentence.slice(n.index, negationScopeEnd(sentence, n.index, end)).trim());
+      }
       if (negations.length >= 2 || negations.some((n) => /千万|绝/.test(n.raw)) || /不是.*(?:而是|是因为)/u.test(simplify(sentence))) strong = true;
     }
     if (words.length) {
+      // 一段摘录已经整个包在另一段里（「没算清…」在「千万不要在没算清…」里）就不重复列
+      const quotes = [...new Set(shown)].filter((q, _, all) => !all.some((other) => other !== q && other.includes(q)));
       findings.push(
         makeFinding(3, 'negation_neighborhood', TAG_AUDIO, [cue], {
-          quote: `${listQuoted([...new Set(words)])}（${clip(text, 24)}）`,
+          quote: `${listQuoted(quotes)}（${clip(text, 24)}）`,
           suggestion: '否定词和它否定的内容整体保留，不删字、不拆到两张卡',
           reason: strong ? '一句里有双重或强烈否定，少一个字意思就反了' : '含否定词，漏字会把意思说反',
           minor: !strong,
           weight: strong ? WEIGHTS.negation_neighborhood : 0,
-          details: { negations: words },
+          details: { negations: words, negationQuotes: quotes },
         }),
       );
     }
@@ -2116,12 +2440,15 @@ export const TAIL_KEEP_ADVICE =
 
 function tailDuplicateCues(cues) {
   const speech = cues.filter((c) => c.kind === 'speech');
-  return speech.slice(-2).filter((cue) => {
+  const isEcho = (cue) => {
     const norm = normalize(cue.spoken);
     if (norm.length < 4) return false;
     const at = speech.indexOf(cue);
     return at > 0 && speech.slice(Math.max(0, at - 3), at).map((c) => normalize(c.spoken)).join('').endsWith(norm);
-  });
+  };
+  const last = speech.at(-1);
+  // 重复的那句后面还接着正文，就是正文里的重说，不是片尾回声
+  return speech.slice(-2).filter((cue) => isEcho(cue) && (cue === last || isEcho(last) || Boolean(tailMatch(simplify(last.spoken)))));
 }
 
 /** 长段落只看结尾那一小截有没有假字幕用语，开头中间出现的不算片尾。 */
@@ -2159,7 +2486,7 @@ export function detectTailCandidates(input, options = {}) {
       continue;
     }
     if (duplicates.has(cue)) {
-      entries.push({ kind: 'tail_duplicate_candidate', cues: [cue] });
+      entries.push({ kind: 'tail_duplicate_candidate', cues: [cue], exact: i > 0 && normalize(speech[i - 1].spoken) === normalize(cue.spoken) });
       continue;
     }
     const probe = simplify(cue.spoken);
@@ -2178,7 +2505,9 @@ export function detectTailCandidates(input, options = {}) {
       return makeFinding(3, 'tail_duplicate_candidate', TAG_AUDIO, entry.cues, {
         quote: `${excerpt(cue.spoken)}${again}`,
         suggestion: TAIL_ADVICE,
-        reason: '和前一句台词一字不差，可能是片尾安静处的识别回声；前一句正文保留',
+        reason: entry.exact
+          ? '和前一句台词一字不差，可能是片尾安静处的识别回声；前一句正文保留'
+          : '和前面台词的结尾一字不差，可能是片尾安静处的识别回声，也可能是本人接着答了一句；前面的正文保留',
         details: { match: 'duplicate', closer: false, ...(times > 1 ? { repeats: times } : {}) },
       });
     }
@@ -2209,10 +2538,18 @@ export function detectTailCandidates(input, options = {}) {
 
 const REVIEW_SPAN_MAX_MS = 10_000;
 
-/** 在 30 秒内的所有窗口里找加权分最高的一段；没有时间码时按连续文字圈定，不给秒数。 */
+/**
+ * 在 30 秒内的所有窗口里找加权分最高的一段；没有时间码时按连续文字圈定，不给秒数。
+ * 第 ① 档里有光看文字就能定的必改项时，只在盖得住至少一条的窗口里挑：先听的那段里得有要动刀的地方。
+ */
 export function selectPriorityWindow(findings, input = {}) {
   const cues = asTranscript(input ?? {}, {}).cues;
   const scored = findings.filter((f) => f.weight > 0 && !f.minor);
+  const isMust = (f) => f.tier === 1 && f.confidence === TAG_TEXT;
+  const better = (must, score, best) => {
+    const [has, had] = [must > 0, best.must > 0];
+    return has !== had ? has : score > best.score;
+  };
   const summary = (list) => list.map((f) => ({ kind: f.kind, label: f.label, locator: f.locator, weight: f.weight, cueIndexes: f.cueIndexes }));
 
   const timed = scored
@@ -2230,15 +2567,20 @@ export function selectPriorityWindow(findings, input = {}) {
     const byStart = [...timed].sort((a, b) => a.start - b.start || a.end - b.end);
     const byEnd = [...timed].sort((a, b) => a.end - b.end || a.start - b.start);
     let score = 0;
+    let must = 0;
     let right = 0;
-    let best = { score: -1, start: 0 };
+    let best = { score: -1, must: 0, start: 0 };
     byStart.forEach((item, left) => {
-      if (left > 0) score -= byStart[left - 1].f.weight;
+      if (left > 0) {
+        score -= byStart[left - 1].f.weight;
+        must -= Number(isMust(byStart[left - 1].f));
+      }
       while (right < byEnd.length && byEnd[right].end <= item.start + WINDOW_MAX_MS) {
         score += byEnd[right].f.weight;
+        must += Number(isMust(byEnd[right].f));
         right += 1;
       }
-      if (score > best.score) best = { score, start: item.start };
+      if (better(must, score, best)) best = { score, must, start: item.start };
     });
     const inside = timed.filter((t) => t.start >= best.start && t.end <= best.start + WINDOW_MAX_MS);
     let startMs = Math.min(...inside.map((t) => t.start));
@@ -2253,20 +2595,24 @@ export function selectPriorityWindow(findings, input = {}) {
 
   if (!cues.length) return null;
   const weightAt = cues.map((c) => scored.filter((f) => f.cueIndexes[0] === c.index).reduce((sum, f) => sum + f.weight, 0));
+  const mustAt = cues.map((c) => scored.filter((f) => isMust(f) && f.cueIndexes[0] === c.index).length);
   const unitsAt = cues.map((c) => measureLineUnits(c.spoken));
-  let best = { score: -1, from: 0, to: 0, units: 0 };
+  let best = { score: -1, must: 0, from: 0, to: 0, units: 0 };
   let left = 0;
   let units = 0;
   let score = 0;
+  let must = 0;
   cues.forEach((_, right) => {
     units += unitsAt[right];
     score += weightAt[right];
+    must += mustAt[right];
     while (left < right && units > WINDOW_TEXT_UNITS) {
       units -= unitsAt[left];
       score -= weightAt[left];
+      must -= mustAt[left];
       left += 1;
     }
-    if (score > best.score) best = { score, from: left, to: right, units };
+    if (better(must, score, best)) best = { score, must, from: left, to: right, units };
   });
   // 字数没用满就往后、再往前补上下文，听起来不突兀
   while (best.to + 1 < cues.length && best.units + unitsAt[best.to + 1] <= WINDOW_TEXT_UNITS) best.units += unitsAt[(best.to += 1)];
@@ -2285,6 +2631,72 @@ export function selectPriorityWindow(findings, input = {}) {
 }
 
 // ───────────────────────── 汇总与输出 ─────────────────────────
+
+const TIER_MARKS = { 1: '①', 2: '②', 3: '③' };
+const TIGHTEN_MS = 300;
+const PAUSE_KINDS = new Set(['long_pause', 'pause_candidate']);
+
+/** 给每条发现一个短编号（①-1、②-3），用户回一句「①-2 不改」就能对上。汇总提示类的排在同档最后。 */
+function withIds(findings) {
+  const next = { 1: 0, 2: 0, 3: 0 };
+  const ids = new Map();
+  for (const minor of [false, true]) {
+    for (const f of findings) if (Boolean(f.minor) === minor) ids.set(f, `${TIER_MARKS[f.tier]}-${(next[f.tier] += 1)}`);
+  }
+  return findings.map((f) => ({ id: ids.get(f), ...f }));
+}
+
+const fmtTenths = (ms) => String(Number((ms / 1000).toFixed(1)));
+
+/** 一眼结论：把三档清单压成几个数，报告和 JSON 都放在最前面。 */
+function summarize(findings, input, settings) {
+  const of = (kind) => findings.filter((f) => f.kind === kind);
+  const tier1 = findings.filter((f) => f.tier === 1);
+  const sure = tier1.filter((f) => f.confidence === TAG_TEXT);
+  const gaps = findings.filter((f) => PAUSE_KINDS.has(f.kind));
+  const totalMs = gaps.reduce((sum, f) => sum + f.details.gapMs, 0);
+  const savableMs = gaps.reduce((sum, f) => sum + Math.max(0, f.details.gapMs - TIGHTEN_MS), 0);
+  const numbers = of('number_check').reduce((sum, f) => sum + f.details.numbers.length, 0);
+  const overlong = of('line_overlong').length;
+  // 「建议保留」的本人收尾语不算假字幕
+  const tails = findings.filter((f) => f.kind.startsWith('tail_') && f.suggestion !== TAIL_KEEP_ADVICE).length;
+  let pauseLine = '停顿 0 处';
+  if (!input.hasTimestamps) pauseLine = '停顿：没有时间码，看不出来';
+  else if (gaps.length) pauseLine = `停顿 ${gaps.length} 处共 ${fmtTenths(totalMs)} 秒，都收紧到 ${TIGHTEN_MS / 1000} 秒最多约省 ${fmtTenths(savableMs)} 秒`;
+  const headline = [
+    `必改 ${sure.length} 处${tier1.length > sure.length ? `（另 ${tier1.length - sure.length} 处疑似，需回听）` : ''}`,
+    pauseLine,
+    `数字待核 ${numbers} 个`,
+    `${isPortrait(settings.maxUnits) ? '竖屏超长' : `单行超过 ${settings.maxUnits} 个字宽的`} ${overlong} 行`,
+    `片尾疑似假字幕：${tails ? `有 ${tails} 处` : '无'}`,
+  ].join('｜');
+  // 一眼结论里的数和下面表格对不上的地方，逐条说明口径
+  const places = of('number_check').length;
+  const borderline = of('line_borderline').length;
+  const otherTier2 = findings.filter((f) => f.tier === 2).length - gaps.length;
+  const countNotes = [];
+  if (input.hasTimestamps && gaps.length && otherTier2) {
+    countNotes.push(`停顿只数两条字幕之间的空白，句内疑似停顿、连续语气词这些另有 ${otherTier2} 处（列在第 ② 档），没算进停顿的处数和秒数`);
+  }
+  if (numbers !== places) countNotes.push(`数字按个数算，${numbers} 个数字出在 ${places} 处（第 ③ 档按处列）`);
+  if (borderline) countNotes.push(`${isPortrait(settings.maxUnits) ? '竖屏' : '单行'}超长只数超过上限的行，另有 ${borderline} 行贴近上限但没超，没算进去，也不用改`);
+  return {
+    headline,
+    countNotes,
+    borderlineLines: borderline,
+    numberPlaces: places,
+    otherTier2,
+    mustFix: sure.length,
+    needListen: tier1.length - sure.length,
+    tierCounts: Object.fromEntries([1, 2, 3].map((tier) => [tier, findings.filter((f) => f.tier === tier).length])),
+    pauses: { count: gaps.length, totalMs, tightenToMs: TIGHTEN_MS, savableMs },
+    numbersToCheck: numbers,
+    overlongLines: overlong,
+    tailSuspects: tails,
+    // 最该先改的几处：看文字就能定的排前面
+    firstFixes: [...sure, ...tier1.filter((f) => f.confidence !== TAG_TEXT)].slice(0, 3).map((f) => ({ id: f.id, confidence: f.confidence, locator: f.locator, quote: clip(f.quote, 30) })),
+  };
+}
 
 export function checkTranscript(input, options = {}) {
   const settings = { pauseMs: options.pauseMs ?? DEFAULTS.pauseMs, maxUnits: options.maxUnits ?? DEFAULTS.maxUnits };
@@ -2305,7 +2717,7 @@ export function checkTranscript(input, options = {}) {
     const b = order(y);
     return a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
   });
-  const findings = all.filter((f) => f.tier > 0);
+  const findings = withIds(all.filter((f) => f.tier > 0));
   const { cues } = transcript;
   const timed = cues.filter((c) => c.startMs !== null && c.endMs !== null);
   const singles = clauseStream(cues).filter((s) => s.type === 'filler' && /[呃嗯唔额]/u.test(simplify(s.raw))).length;
@@ -2319,83 +2731,324 @@ export function checkTranscript(input, options = {}) {
     notes.push(`这份稿子里有 ${speakers.length} 个说话人（${speakers.slice(0, 4).join('、')}${speakers.length > 4 ? ' 等' : ''}）：不同的人互相重复对方的话算对话呼应，不按重说处理`);
   }
   if (singles) notes.push(`全篇「呃、嗯」类语气词共 ${singles} 处，只有连着出现的才列入第 ② 档，零星的可不剪`);
+  const scope = {
+    format: transcript.format,
+    hasTimestamps: transcript.hasTimestamps,
+    cueCount: cues.length,
+    startMs: timed.length ? Math.min(...timed.map((c) => c.startMs)) : null,
+    endMs: timed.length ? Math.max(...timed.map((c) => c.endMs)) : null,
+    spokenUnits: cues.reduce((s, c) => s + speechUnits(c.spoken), 0) / 100,
+    coverage: `已核对第 1–${cues.length} ${transcript.format === 'txt' ? '句' : '条'}，共 ${cues.length} ${transcript.format === 'txt' ? '句' : '条'}，零跳段`,
+  };
   return {
     tool: 'koubo-checkup',
     version: VERSION,
     readOnly: true,
     settings,
-    input: {
-      format: transcript.format,
-      hasTimestamps: transcript.hasTimestamps,
-      cueCount: cues.length,
-      startMs: timed.length ? Math.min(...timed.map((c) => c.startMs)) : null,
-      endMs: timed.length ? Math.max(...timed.map((c) => c.endMs)) : null,
-      spokenUnits: cues.reduce((s, c) => s + speechUnits(c.spoken), 0) / 100,
-      coverage: `已核对第 1–${cues.length} ${transcript.format === 'txt' ? '句' : '条'}，共 ${cues.length} ${transcript.format === 'txt' ? '句' : '条'}，零跳段`,
-    },
+    input: scope,
     notes,
+    summary: summarize(findings, scope, settings),
     findings,
     protected: all.filter((f) => f.tier === 0),
     priorityWindow: selectPriorityWindow(findings, transcript),
   };
 }
 
-const TIERS = [
+const tierTitles = (maxUnits) => [
   [1, '### ① 必改口误与失败重说'],
   [2, '### ② 建议收紧的长停顿与冗余气口'],
-  [3, '### ③ 专名/数字/断句与末尾幻觉字幕核对（含 `9:16` 竖屏单行字数超长提醒）'],
+  [3, `### ③ 专名/数字/断句与末尾幻觉字幕核对（含${isPortrait(maxUnits) ? ' `9:16` 竖屏单行字数超长提醒' : `单行超过 ${maxUnits} 个字宽的提醒`}）`],
 ];
 const cell = (text) =>
   String(text).replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/</g, '&lt;').replace(/\s*\n\s*/g, ' ');
 const EMPTY_TIER = '本档未发现异常，可原样保留。';
+const TRAILING_TAG_RE = /\s*\[(?:文本可确认|需回听|需看画面|需看画面\/回听)\]$/u;
+// 建议、原因都一样的发现攒到这么多条，就并成一行清单
+const GROUP_MIN = 3;
+export const DEFAULT_MAX_FINDINGS = 60;
 
-function minorRow(list, title, suggestion) {
-  const places = list.map((f) => (f.startMs === null ? f.locator : `第 ${f.cueIndexes[0]} 条`));
-  return `| ${cell([...new Set(places)].join('、'))} | ${title} | ${suggestion} | ${list[0].confidence} 汇总提示，不必逐条改 |`;
+const PLACES_MAX = 30;
+/** 「第 3 条、第 7 条」并成「第 3、7 条」；带原句的位置（文字稿）原样列出。太多时只列前 30 处并写明总数。 */
+function joinPlaces(places) {
+  const unique = [...new Set(places)];
+  const head = unique.slice(0, PLACES_MAX);
+  const more = unique.length > head.length ? `等共 ${unique.length} 处` : '';
+  const parts = head.map((x) => /^第 (\d+) 条(后?)$/.exec(x));
+  const sameKind = parts.every(Boolean) && new Set(parts.map((m) => m[2])).size === 1;
+  return sameKind ? `第 ${parts.map((m) => m[1]).join('、')} 条${parts[0][2]}${more}` : `${head.join('、')}${more}`;
+}
+// 两条字幕之间的空白记成「第 N 条后」
+const shortPlace = (f) => (f.startMs === null ? f.locator : `第 ${f.cueIndexes[0]} 条${f.cueIndexes.length === 2 && PAUSE_KINDS.has(f.kind) ? '后' : ''}`);
+
+/**
+ * 发现太多时先列哪些：第 ① 档全部在前（看文字就能定的最先），第 ② ③ 档一边一条轮着来；
+ * 每档里各类问题轮流出（停顿先列最长的），汇总提示类排最后。翻页时顺序不变。
+ */
+function priorityOrder(pool) {
+  const ranked = (tier) => {
+    const list = pool.filter((f) => f.tier === tier);
+    if (tier === 1) return [...list.filter((f) => f.confidence === TAG_TEXT), ...list.filter((f) => f.confidence !== TAG_TEXT)];
+    const byKind = new Map();
+    for (const f of list.filter((x) => !x.minor)) byKind.set(f.kind, [...(byKind.get(f.kind) ?? []), f]);
+    const queues = [...byKind.entries()]
+      .sort((x, y) => y[1][0].weight - x[1][0].weight)
+      .map(([kind, items]) => (PAUSE_KINDS.has(kind) ? [...items].sort((x, y) => y.details.gapMs - x.details.gapMs) : items));
+    const out = [];
+    for (let round = 0; queues.some((q) => round < q.length); round += 1) for (const q of queues) if (round < q.length) out.push(q[round]);
+    return [...out, ...list.filter((f) => f.minor)];
+  };
+  const [second, third] = [ranked(2), ranked(3)];
+  const mixed = [];
+  for (let k = 0; k < Math.max(second.length, third.length); k += 1) {
+    if (k < second.length) mixed.push(second[k]);
+    if (k < third.length) mixed.push(third[k]);
+  }
+  return [...ranked(1), ...mixed];
 }
 
-export function renderMarkdown(report) {
-  const { input, findings, notes, priorityWindow: win } = report;
+/** 按 --tier / --max-findings / --offset 取出这一页要列的发现；没列的按类别记下位置，绝不悄悄丢。 */
+function pickFindings(report, options = {}) {
+  const tier = options.tier ?? null;
+  const offset = options.offset ?? 0;
+  const limit = options.maxFindings ?? Infinity;
+  const pool = report.findings.filter((f) => !tier || f.tier === tier);
+  const page = new Set(priorityOrder(pool).slice(offset, offset + limit));
+  const shown = pool.filter((f) => page.has(f));
+  if (shown.length === pool.length) return { tier, shown, truncated: null };
+  const groups = new Map();
+  for (const f of pool.filter((x) => !page.has(x))) {
+    const key = `${f.tier}|${f.kind}|${f.minor ? 1 : 0}`;
+    if (!groups.has(key)) groups.set(key, { tier: f.tier, kind: f.kind, label: f.label, ...(f.minor ? { minor: true } : {}), count: 0, places: [] });
+    const group = groups.get(key);
+    group.count += 1;
+    group.places.push(shortPlace(f));
+  }
+  const omitted = [...groups.values()].map(({ places, ...rest }) => ({ ...rest, where: joinPlaces(places) }));
+  const rest = pool.length - shown.length;
+  const next = offset + shown.length;
+  const scope = tier ? `第 ${TIER_MARKS[tier]} 档` : '三档';
+  const listed = !shown.length ? '这一页是空的（--offset 已经超过总数）' : offset ? `这里列了第 ${offset + 1}–${next} 条` : `这里列了最要紧的 ${shown.length} 条`;
+  const hint = [
+    `${scope}一共 ${pool.length} 条发现，${listed}，还有 ${rest} 条没展开（按类别记在 omitted 里，写着条数和位置）。`,
+    next < pool.length ? `接着看：加 --offset ${next}；` : '',
+    tier ? '' : '只看某一档：加 --tier 1、2 或 3；',
+    `一次看全：加 --max-findings all。`,
+    '向用户汇报时要说明还有多少条没展开，不要当成没有。',
+  ].join('');
+  return { tier, shown, truncated: { total: pool.length, shown: shown.length, offset, omitted, hint } };
+}
+
+const LONG_TEXT_MAX = 600;
+const LONG_TEXT_HEAD = 160;
+const LONG_TEXT_TAIL = 80;
+/** 单条内容长得离谱（上千字的连说、整段重复）时，报告里只留头尾并写明略去多少字；checkTranscript() 的返回值里仍是全文。 */
+function trimLong(text) {
+  if (typeof text !== 'string' || text.length <= LONG_TEXT_MAX) return text;
+  const chars = Array.from(text);
+  if (chars.length <= LONG_TEXT_MAX) return text;
+  return `${chars.slice(0, LONG_TEXT_HEAD).join('')}…（中间略去 ${chars.length - LONG_TEXT_HEAD - LONG_TEXT_TAIL} 个字）…${chars.slice(-LONG_TEXT_TAIL).join('')}`;
+}
+function trimLongDeep(value) {
+  if (typeof value === 'string') return trimLong(value);
+  if (Array.isArray(value)) {
+    const next = value.map(trimLongDeep);
+    return next.some((v, i) => v !== value[i]) ? next : value;
+  }
+  if (value && typeof value === 'object') {
+    const entries = Object.entries(value).map(([k, v]) => [k, trimLongDeep(v)]);
+    return entries.some(([k, v]) => v !== value[k]) ? Object.fromEntries(entries) : value;
+  }
+  return value;
+}
+// 发现分页时，「不建议剪」的也只带前面这么多处
+const PROTECTED_PAGE = 20;
+
+const LEAN_QUOTE_MAX = 40;
+/** 超长行的拆卡结果里已经有整句原文，几十个字的长行就不在引用里再全文抄一遍。 */
+const leanQuote = (f) =>
+  f.kind === 'line_overlong' && f.details?.cards?.length && Array.from(f.quote).length > LEAN_QUOTE_MAX
+    ? `${clip(f.quote, 20)}（这一行共 ${Array.from(f.quote).length} 个字，整句见拆卡结果）`
+    : f.quote;
+
+/**
+ * 命令行 --json 用的紧凑写法，给上下文有限的大模型读：不缩进，结论和优先片段放最前，
+ * 发现太多时只列最要紧的一页并在 truncated 里交代其余。checkTranscript() 的返回值本身不受影响。
+ * options: { tier, maxFindings, offset }
+ */
+export function serializeReport(report, options = {}) {
+  const { tier, shown, truncated } = pickFindings(report, options);
+  const { summary, priorityWindow, findings, protected: all, ...rest } = report;
+  // 发现要分页的长稿，「不建议剪」的也只带前面一部分，并在 truncated 里写明总数
+  const kept = truncated && all.length > PROTECTED_PAGE ? all.slice(0, PROTECTED_PAGE) : all;
+  const cut = kept.length < all.length;
+  return JSON.stringify({
+    summary,
+    priorityWindow,
+    ...(truncated
+      ? {
+          truncated: cut
+            ? { ...truncated, protected: { total: all.length, shown: kept.length }, hint: `${truncated.hint}「不建议剪」的 ${all.length} 处这里只带了前 ${kept.length} 处，加 --max-findings all 全带上。` }
+            : truncated,
+        }
+      : {}),
+    ...(tier ? { filter: { tier } } : {}),
+    findings: shown.map((f) => trimLongDeep(leanQuote(f) === f.quote ? f : { ...f, quote: leanQuote(f) })),
+    // 「不建议剪」的只需要知道是哪句、为什么
+    protected: kept.map((f) => ({ kind: f.kind, label: f.label, cueIndexes: f.cueIndexes, locator: f.locator, quote: trimLong(f.quote), reason: f.reason })),
+    ...rest,
+  });
+}
+
+const clock = (ms) => {
+  const s = Math.floor(ms / 1000);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${s >= 3600 ? `${pad(Math.floor(s / 3600))}:` : ''}${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`;
+};
+const reasonCell = (f) => `${f.confidence} ${f.label}：${cell(trimLong(f.reason))}`;
+// 把握标记只在「原因」开头写一次
+const adviceCell = (f) => cell(trimLong(f.suggestion.replace(TRAILING_TAG_RE, '')));
+
+/** 并成一行的清单里，每一处只写编号、位置和最要紧的那点信息。 */
+function listEntry(f) {
+  if (PAUSE_KINDS.has(f.kind)) return `${f.id} ${f.locator}，空 ${fmtSeconds(f.details.gapMs)} 秒`;
+  const place = f.startMs !== null && f.cueIndexes.length === 1 ? `第 ${f.cueIndexes[0]} 条（${clock(f.startMs)}）` : f.locator;
+  const what = f.details?.numbers ?? f.details?.negationQuotes ?? f.details?.negations;
+  return `${f.id} ${place}${what ? listQuoted(what) : `：${clip(f.quote, 20)}`}`;
+}
+
+function tierRows(list, maxUnits) {
+  const rows = [];
+  const major = list.filter((f) => !f.minor);
+  const keyOf = (f) => [f.kind, f.confidence, f.suggestion, f.reason].join('\u0000');
+  const groups = new Map();
+  for (const f of major) groups.set(keyOf(f), [...(groups.get(keyOf(f)) ?? []), f]);
+  const listed = new Set();
+  for (const f of major) {
+    const group = groups.get(keyOf(f));
+    if (group.length < GROUP_MIN) {
+      rows.push(`| ${f.id} | ${cell(f.locator)} | ${cell(trimLong(leanQuote(f)))} | ${adviceCell(f)} | ${reasonCell(f)} |`);
+    } else if (!listed.has(group)) {
+      listed.add(group);
+      rows.push(`| ${f.id} 等 ${group.length} 处 | 逐处见右 | ${cell(group.map(listEntry).join('；'))} | ${adviceCell(f)} | ${reasonCell(f)} |`);
+    }
+  }
+  const minorRow = (kind, title, suggestion) => {
+    const items = list.filter((f) => f.minor && f.kind === kind);
+    if (items.length) rows.push(`| — | ${cell(joinPlaces(items.map(shortPlace)))} | ${title} | ${suggestion} | ${items[0].confidence} 汇总提示，不必逐条改 |`);
+  };
+  minorRow('negation_neighborhood', '含「不、没、别」等否定词', '改字幕或下刀时保持原样，别漏字');
+  minorRow('line_borderline', `单行贴近 ${maxUnits} 个字宽的上限（没超，不计入上面的超长行数）`, '可保留，手机预览贴边再拆');
+  return rows;
+}
+
+/** 第 ① 档里看文字就能定的一条，写成一句「删去…，保留…」；拿不准怎么写就不收。 */
+function fixSentence(f) {
+  const when = f.startMs === null || f.endMs === null ? '' : `${fmtTime(f.startMs)} – ${fmtTime(f.endMs)}：`;
+  if (f.suggestion.startsWith('删前保后：')) return `${when}${trimLong(f.suggestion.slice('删前保后：'.length))}`;
+  const { removed, kept } = f.details ?? {};
+  return removed && kept ? `${when}在「${trimLong(f.quote)}」这句里，删去重复的「${trimLong(removed)}」，保留一遍「${kept}」` : null;
+}
+
+/** options: { tier, maxFindings, offset }，都不给就把全部发现列出来。 */
+export function renderMarkdown(report, options = {}) {
+  const { input, notes, settings, priorityWindow: win } = report;
+  const all = report.findings.every((f) => f.id) ? report.findings : withIds(report.findings);
+  const full = { ...report, findings: all };
+  const summary = report.summary ?? summarize(all, input, settings);
+  const { tier, shown, truncated } = pickFindings(full, options);
+  const drillDown = Boolean(tier) || (options.offset ?? 0) > 0;
   const out = ['## 只读口播体检报告', ''];
   const range = input.startMs === null ? '无时间码' : `${fmtTime(input.startMs)} – ${fmtTime(input.endMs)}`;
   out.push(`**本次体检范围**：${input.format.toUpperCase()}，${range}，约 ${Math.round(input.spokenUnits)} 字；${input.coverage}。`);
+  out.push('', `**一眼结论**：${summary.headline}。`);
+  if (summary.countNotes?.length) out.push('', `**计数口径**：${summary.countNotes.join('；')}。`);
+  // 片子本身就不到 30 秒（或文字不到一屏）时，优先片段就是全片
+  const scored = all.filter((f) => f.weight > 0 && !f.minor);
+  const whole =
+    Boolean(win) &&
+    (win.basis === 'timecode'
+      ? input.startMs !== null && win.startMs <= input.startMs && win.endMs >= input.endMs
+      : win.findings.length === scored.length && input.spokenUnits * 100 <= WINDOW_TEXT_UNITS);
+  // 窗口里的条目只有类别和位置，靠这两样对回编号
+  const inWindow = (win?.findings ?? []).map((w) => all.find((f) => f.kind === w.kind && f.locator === w.locator)).filter(Boolean);
+  const windowSkipsFixes = summary.firstFixes.length > 0 && !whole && !inWindow.some((f) => f.tier === 1);
+  // 清单长、或者优先片段没盖到第 ① 档时，把最该先改的几处提到最前面
+  if (summary.firstFixes.length && (windowSkipsFixes || all.length > 20)) {
+    out.push('', `**最该先改**：${summary.firstFixes.map((f) => `${f.id} ${cell(f.locator)}「${cell(f.quote)}」${f.confidence === TAG_TEXT ? '' : '（需回听）'}`).join('；')}。`);
+  }
+  if (truncated) {
+    const scope = tier ? `第 ${TIER_MARKS[tier]} 档` : '三档';
+    const listed = !truncated.shown ? '这一页是空的（`--offset` 已经超过总数）' : truncated.offset ? `下面列了第 ${truncated.offset + 1}–${truncated.offset + truncated.shown} 条` : `下面列了最要紧的 ${truncated.shown} 条`;
+    out.push('', `> ${scope}一共 ${truncated.total} 条发现，${listed}；没展开的 ${truncated.total - truncated.shown} 条在「没展开的发现」里记了类别和位置。`);
+  } else if (tier) out.push('', `> 这一页只看第 ${TIER_MARKS[tier]} 档。`);
   if (notes.length) out.push('', ...notes.map((n) => `- ${n}`));
-  for (const [tier, title] of TIERS) {
+  for (const [level, title] of tierTitles(settings.maxUnits)) {
+    if (tier && tier !== level) continue;
     out.push('', title, '');
-    const list = findings.filter((f) => f.tier === tier);
+    const list = shown.filter((f) => f.tier === level);
     if (!list.length) {
-      out.push(EMPTY_TIER);
+      const hidden = truncated?.omitted.filter((g) => g.tier === level).reduce((sum, g) => sum + g.count, 0);
+      out.push(hidden ? `这一页没有展开本档的 ${hidden} 条，见「没展开的发现」。` : EMPTY_TIER);
       continue;
     }
-    out.push('| 位置 | 原句或现象 | 建议怎么改 | 原因 |', '| --- | --- | --- | --- |');
-    for (const f of list.filter((x) => !x.minor)) {
-      out.push(`| ${cell(f.locator)} | ${cell(f.quote)} | ${cell(f.suggestion)} | ${f.confidence} ${f.label}：${cell(f.reason)} |`);
-    }
-    const negations = list.filter((f) => f.minor && f.kind === 'negation_neighborhood');
-    const borderline = list.filter((f) => f.minor && f.kind === 'line_borderline');
-    if (negations.length) out.push(minorRow(negations, '含「不、没、别」等否定词', '改字幕或下刀时保持原样，别漏字'));
-    if (borderline.length) out.push(minorRow(borderline, `单行贴近 ${report.settings.maxUnits} 个字宽的上限`, '可保留，手机预览贴边再拆'));
+    out.push('| 编号 | 位置 | 原句或现象 | 建议怎么改 | 原因 |', '| --- | --- | --- | --- | --- |', ...tierRows(list, settings.maxUnits));
   }
+  if (truncated) {
+    const next = truncated.offset + truncated.shown;
+    out.push('', '### 没展开的发现', '');
+    for (const g of truncated.omitted) out.push(`- 第 ${TIER_MARKS[g.tier]} 档 · ${g.label}${g.minor ? '（汇总提示）' : ''} ${g.count} 条：${cell(g.where)}`);
+    out.push('', `${next < truncated.total ? `接着看加 \`--offset ${next}\`，` : ''}${tier ? '' : '只看某一档加 `--tier 1|2|3`，'}一次看全加 \`--max-findings all\`。`);
+  }
+  if (drillDown) return `${out.join('\n')}\n`;
+
   if (report.protected.length) {
     out.push('', '**已识别为有意表达，不建议剪：**', '');
-    for (const f of report.protected) out.push(`- ${cell(f.locator)}：${cell(f.quote)}，${f.label}，${f.reason}。`);
+    const kept = truncated && report.protected.length > PROTECTED_PAGE ? report.protected.slice(0, PROTECTED_PAGE) : report.protected;
+    for (const f of kept) out.push(`- ${cell(f.locator)}：${cell(trimLong(f.quote))}，${f.label}，${f.reason}。`);
+    if (kept.length < report.protected.length) out.push(`- 另有 ${report.protected.length - kept.length} 处同样不建议剪，这里没有逐条列；加 \`--max-findings all\` 列全。`);
   }
   out.push('', '### 优先复查片段建议（20–30 秒）', '');
   if (!win) {
     out.push('没有可复查的台词。');
   } else {
-    if (win.basis === 'timecode') {
-      const length = win.endMs - win.startMs;
-      out.push(`- **先听哪一段**：${fmtTime(win.startMs)} – ${fmtTime(win.endMs)}（${fmtSeconds(length)} 秒${length < WINDOW_MIN_MS ? '，全片不足 20 秒，直接听完' : ''}）。`);
+    // 上面的表已经是全部内容时，不再把它抄一遍
+    if (win.basis === 'timecode' && whole) {
+      out.push(`- **先听哪一段**：全片只有 ${fmtSeconds(input.endMs - input.startMs)} 秒（${fmtTime(input.startMs)} – ${fmtTime(input.endMs)}），不用另挑片段，按上面三档的顺序直接听完。`);
+    } else if (win.basis === 'timecode') {
+      out.push(`- **先听哪一段**：${fmtTime(win.startMs)} – ${fmtTime(win.endMs)}（${fmtSeconds(win.endMs - win.startMs)} 秒）。`);
+    } else if (whole) {
+      out.push('- **先听哪一段**：全文不长，不用另挑片段，按上面三档的顺序从头听一遍。没有时间码，实际时长以原声为准。');
     } else {
       out.push(`- **先听哪一段**：从${win.from}到${win.to}。没有时间码，这里按连续文字圈定，实际时长以原声为准。`);
     }
-    if (win.findings.length) {
-      out.push('- **这一段集中了**：');
-      for (const f of win.findings) out.push(`  - ${f.label}：${cell(f.locator)}`);
-    } else {
+    if (!win.findings.length) {
       out.push('- 没有需要优先核对的疑点，抽听开头确认声音和字幕对得上即可。');
+    } else if (!whole) {
+      const idOf = (w) => all.find((f) => f.kind === w.kind && f.locator === w.locator)?.id ?? cell(w.locator);
+      const byLabel = new Map();
+      for (const w of win.findings) byLabel.set(w.label, [...(byLabel.get(w.label) ?? []), idOf(w)]);
+      out.push(`- **这一段集中了**：${[...byLabel.entries()].map(([label, ids]) => `${label} ${ids.join('、')}`).join('；')}。`);
+      if (windowSkipsFixes) out.push('- 这一段里没有第 ① 档的重说；要动刀的地方先看开头「最该先改」的几处。');
     }
+  }
+  // 发现分了页时，清单只列这一页展开的那些，免得上百条把报告撑爆
+  const sureFix = (f) => f.tier === 1 && f.confidence === TAG_TEXT;
+  const fixes = (truncated ? shown : all).filter(sureFix).map(fixSentence).filter(Boolean);
+  const fixTotal = truncated ? all.filter(sureFix).map(fixSentence).filter(Boolean).length : fixes.length;
+  if (fixes.length) {
+    const scope =
+      fixes.length < fixTotal
+        ? `第 ① 档里看文字就能确定的一共 ${fixTotal} 处，这里先列本页展开的 ${fixes.length} 处；其余 ${fixTotal - fixes.length} 处没列出来，加 \`--max-findings all\` 一次列全。列出来的`
+        : `只收了第 ① 档里看文字就能确定的 ${fixes.length} 处，`;
+    out.push(
+      '',
+      '### 可直接交给剪辑助手的执行清单',
+      '',
+      `${scope}可以整段复制给剪辑助手。执行前先看 20–60 秒样片，确认没剪错再扩到全片；标着「需回听」的不在这里，听过再定。`,
+      '',
+      ...fixes.map((line, i) => `${i + 1}. ${line}`),
+    );
+    if (fixes.some((line) => line.includes(' / '))) out.push('', '（引号里的「 / 」表示换了一条字幕。）');
   }
   return `${out.join('\n')}\n`;
 }
@@ -2403,10 +3056,24 @@ export function renderMarkdown(report) {
 // ───────────────────────── 命令行 ─────────────────────────
 
 const USAGE =
-  '用法：node scripts/koubo-checkup.mjs <文件.srt|vtt|ass|lrc|txt|json|-> [--format markdown|json] [--json] [--pause-ms 800] [--max-units 12]';
+  '用法：node scripts/koubo-checkup.mjs <文件.srt|vtt|ass|lrc|txt|json|-> [--format markdown|json] [--json] [--pause-ms 800] [--max-units 12] [--tier 1|2|3] [--max-findings 60|all] [--offset 0]';
+const HELP = `${USAGE}
+
+  <文件> 或 -          字幕或文字稿；写 - 表示从标准输入读（直接贴文字时用）
+  --json               输出给程序和大模型读的紧凑 JSON（同 --format json）；不加就是 Markdown 报告
+  --pause-ms 800       两条字幕之间空出多少毫秒算停顿
+  --max-units 12       单行字宽上限。默认 12 是按 9:16 竖屏定的；横屏可以调大：16:9 常用 18–20，按你的字号调整
+  --tier 1|2|3         只看某一档
+  --max-findings ${DEFAULT_MAX_FINDINGS}    最多列出多少条发现（默认 ${DEFAULT_MAX_FINDINGS}，写 all 全部列出）。超出的不会丢：会写明还有几条、是哪几类、在什么位置
+  --offset 0           跳过前面多少条，配合 --max-findings 往后翻页
+  -h, --help           显示这段说明
+
+只读：不改你的文件，不联网，结果只打印在屏幕上。`;
+
+const MIN_MAX_UNITS = 4;
 
 function parseArgs(argv) {
-  const args = { format: 'markdown', pauseMs: DEFAULTS.pauseMs, maxUnits: DEFAULTS.maxUnits, file: null, help: false };
+  const args = { format: 'markdown', pauseMs: DEFAULTS.pauseMs, maxUnits: DEFAULTS.maxUnits, tier: null, maxFindings: DEFAULT_MAX_FINDINGS, offset: 0, file: null, help: false };
   const queue = argv.flatMap((a) => (/^--[a-z-]+=/.test(a) ? [a.slice(0, a.indexOf('=')), a.slice(a.indexOf('=') + 1)] : [a]));
   const positive = (name, raw, integer) => {
     const n = Number(raw);
@@ -2420,8 +3087,22 @@ function parseArgs(argv) {
       args.format = queue.shift();
       if (!['markdown', 'json'].includes(args.format)) throw new Error('--format 只支持 markdown 或 json');
     } else if (arg === '--pause-ms') args.pauseMs = positive(arg, queue.shift(), true);
-    else if (arg === '--max-units') args.maxUnits = positive(arg, queue.shift(), false);
-    else if (arg === '--help' || arg === '-h') args.help = true;
+    else if (arg === '--max-units') {
+      args.maxUnits = positive(arg, queue.shift(), false);
+      if (args.maxUnits < MIN_MAX_UNITS) throw new Error(`--max-units 不能小于 ${MIN_MAX_UNITS}：一行连 ${MIN_MAX_UNITS} 个字都放不下就没法排字幕了（竖屏默认 12，横屏常用 18–20）`);
+    }
+    else if (arg === '--tier') {
+      const raw = queue.shift();
+      if (!['1', '2', '3'].includes(raw)) throw new Error('--tier 只能是 1、2 或 3');
+      args.tier = Number(raw);
+    } else if (arg === '--max-findings') {
+      const raw = queue.shift();
+      args.maxFindings = /^all$/i.test(raw ?? '') ? Infinity : positive(`${arg}（或写 all）`, raw, true);
+    } else if (arg === '--offset') {
+      const raw = queue.shift();
+      if (!/^\d+$/.test(raw ?? '')) throw new Error('--offset 需要一个不小于 0 的整数');
+      args.offset = Number(raw);
+    } else if (arg === '--help' || arg === '-h') args.help = true;
     else if (arg !== '-' && arg.startsWith('-')) throw new Error(`不认识的参数：${arg}`);
     else if (args.file) throw new Error('一次只能体检一个文件');
     else args.file = arg;
@@ -2473,6 +3154,17 @@ function decode(buffer) {
   }
 }
 
+/** 读文件出的错翻成人话；其余报错本来就是中文说明，原样给出。 */
+function explainError(error, file) {
+  const what = {
+    ENOENT: `找不到文件：${file}。请检查路径和文件名有没有写错；文字是直接贴过来的话，把文件名换成 - 从标准输入传入`,
+    EISDIR: `给的是一个文件夹：${file}。请指定里面具体的字幕或文字稿文件，比如 .srt、.vtt、.txt`,
+    EACCES: `没有权限读这个文件：${file}。请检查文件权限，或把内容复制出来，用 - 从标准输入传入`,
+    EPERM: `没有权限读这个文件：${file}。请检查文件权限，或把内容复制出来，用 - 从标准输入传入`,
+  }[error?.code];
+  return what ?? error.message;
+}
+
 async function readInput(file) {
   if (file !== '-') return readFileSync(file);
   const chunks = [];
@@ -2491,7 +3183,7 @@ async function main() {
     return;
   }
   if (args.help) {
-    process.stdout.write(`${USAGE}\n`);
+    process.stdout.write(`${HELP}\n`);
     return;
   }
   try {
@@ -2501,9 +3193,10 @@ async function main() {
       maxUnits: args.maxUnits,
       ...(/\.json$/i.test(args.file) ? { format: 'json' } : {}),
     });
-    process.stdout.write(args.format === 'json' ? `${JSON.stringify(report, null, 2)}\n` : renderMarkdown(report));
+    const page = { tier: args.tier, maxFindings: args.maxFindings, offset: args.offset };
+    process.stdout.write(args.format === 'json' ? `${serializeReport(report, page)}\n` : renderMarkdown(report, page));
   } catch (error) {
-    process.stderr.write(`体检失败：${error.message}\n`);
+    process.stderr.write(`体检失败：${explainError(error, args.file)}\n`);
     process.exitCode = 1;
   }
 }

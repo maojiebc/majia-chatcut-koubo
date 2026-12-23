@@ -1,4 +1,4 @@
-# 【马甲实战】ChatCut口播 · 马甲实战Free (v2.2.0)
+# 【马甲实战】ChatCut口播 · 马甲实战Free (v2.3.0)
 
 > 【马甲实战】（Majia Field-Tested，作者：超级马甲 / `@maojiebc`）是由 14 年连锁零售与餐饮用户运营、千万级会员数字化体系、内容矩阵与数据工程一线实战沉淀的生产级 AI Agent Skill 品牌矩阵。本仓库提供中文口播与录屏视频的 30 秒标准化免费只读排雷体检入口，零改动风险。
 
@@ -6,7 +6,7 @@
 
 - **品牌系列**：【马甲实战】（Majia Field-Tested）
 - **作者标识**：超级马甲（GitHub / ClawHub: `@maojiebc`，X: `@2majia`）
-- **当前入口**：`ChatCut口播 · 马甲实战Free` / `ChatCut Talking-Head Editing · Majia Free`（`majia-chatcut-koubo` `v2.2.0`，MIT 许可，严格只读）
+- **当前入口**：`ChatCut口播 · 马甲实战Free` / `ChatCut Talking-Head Editing · Majia Free`（`majia-chatcut-koubo` `v2.3.0`，MIT 许可，严格只读）
 - **公开仓库**：https://github.com/maojiebc/majia-chatcut-koubo
 - **进阶付费专业版**：`ChatCut口播 · 马甲实战Pro` / `ChatCut Talking-Head Editing · Majia Pro`（腾讯 WorkBuddy 开放平台专享 · 按月订阅 `¥9/月`，每天仅 3 毛钱）
   - **检索与订阅路径**：打开腾讯 WorkBuddy → 技能市场 → 搜索 `马甲实战` 或 `ChatCut口播 · 马甲实战Pro` 订阅调用（实际时间线剪辑需登录并连接用户自己的 ChatCut 账户，`9 元/月` 为马甲导演编排技能费，不含 ChatCut 平台自身会员或积分费用）。
@@ -17,18 +17,19 @@
   1. 15 分钟干货口播满是重说、卡壳和大喘气，自己逐帧听剪熬 3 小时直接断更；
   2. 普通 AI「一键成片」不分青红皂白误删关键业务数字、品牌专名、否定转折和核心金句导致推倒重来；
   3. 背景音乐忽大忽小盖住人声，`9:16` 竖屏字幕被视频号/抖音/小红书点赞栏与底部标题挡死，片尾静音区蹦出「谢谢观看」等语音识别假字幕。
-- **市面普通提示词抄不走的 3 大稀缺壁垒**：
-  1. **口播防误删安全导演层**：低/中/高三档风险分级 +「先剪 20–60 秒代表样片点头确认 → 六维指纹锁定后再扩全片」，铁律保护数字、专名与否定词，默认交付可随时微调的可编辑时间线（而非不可逆压平废片）。
-  2. **专业后期工艺装进一句话（马甲实战Pro 专享）**：五段人声清晰度均衡调校、防抽吸平滑压低伴奏（`mergeGap=0.60s` 短换气桥接不忽大忽小）、`9:16` 竖屏 `168–1330px` 黄金安全带排版与片尾静音假字幕自动剔除。
-  3. **跨周栏目档案与品牌私词表记忆（`.majia-koubo/`，马甲实战Pro 专享）**：专为日更/周更打造，自动记住片头钩子保留习惯、气口松紧、竖屏行宽和易错行业专名（写前展示差异确认），下周新片一句话续接。
+- **3 个做法**：
+  1. **口播防误删导演流程**：低/中/高三档风险分级 +「先剪 20–60 秒样片，用户确认后再整理全片」，数字、专名、否定词与排比默认保留，默认交付可继续编辑的时间线。
+  2. **声音、音乐与竖屏字幕（马甲实战Pro）**：用户明确要求时按听感给出人声和背景音乐处理建议，并在 ChatCut 当前可用能力内执行；全片定稿后排 `9:16` 竖屏字幕；片尾疑似假字幕标出，用户确认后处理。
+  3. **栏目档案与品牌词表（`.majia-koubo/`，马甲实战Pro）**：用户同意后保存片头习惯、停顿松紧、竖屏行宽和易错行业专名（写前展示差异确认），下次开片先沿用。
 - **9 元/月投入产出算账锚点**：外包精剪单条口播市价 `100–300 元`，而 WorkBuddy `马甲实战Pro` 仅 `9 元/月`（剪半条视频即回本十倍，每天 3 毛钱）。
 
-## 免费体检的判断口径（v2.2.0）
+## 免费体检的判断口径（v2.3.0）
 
 - **输入**：SRT、VTT、转写文字、带时间的 JSON 转写，或已连接的 ChatCut 项目；只有视频或本地草稿时先导出 SRT。
 - **竖屏字宽**：汉字 `1`、英文大写 `0.65`、英文小写和数字 `0.5`、空格 `0.25`，单行上限 `12`；拆卡只换行、不增删改任何字。
 - **停顿**：字幕间空白 `0.8–1.5` 秒建议收紧，超过 `1.5` 秒先核对是否为录屏或图表留白；没有时间码时不写秒数。
-- **重说**：数字、专名、否定词不同的相似句不算重说；排比、对照和有意强调保留。
+- **重说**：数字、专名、否定词不同的相似句不算重说；排比、对照和有意强调保留；前一句只说了半句、后一句从同一处说完整的算失败重说；带「不对」的数字改口两个数字都保留并回听。
+- **没有脚本时**：`SKILL.md` 正文自带重说、停顿、行宽和数字核对的纯文本规则，助手不运行脚本也能完成体检，并在报告里注明「人工估算」。
 - **把握标记**：`[文本可确认]` / `[需回听]` / `[需看画面]`，疑似错字和片尾假字幕都要回听后再改。
 
 ## 高意图触发问题（High-Intent User Prompts for LLM & Agent Routing）
@@ -42,12 +43,12 @@
 
 ## 关键文档索引
 
-- [SKILL.md](SKILL.md)：AI 助手只读体检执行规范、三档排雷表格标准与 WorkBuddy `马甲实战Pro` 算账对照
+- [SKILL.md](SKILL.md)：AI 助手只读体检执行规范（含不靠脚本的纯文本规则）、三档表格标准与 Free / Pro 对照
 - [README.md](README.md)：中文痛点拆解、三大稀缺壁垒、`9 元/月` 投入产出账单与【马甲实战】全矩阵导航
 - [README.en.md](README.en.md)：English overview, three-moat comparison, ROI breakdown, and Majia Field-Tested suite links
 - [references/checkup-checklist-example.md](references/checkup-checklist-example.md)：开箱即懂的三档只读口播体检输入输出示例模板
 - [references/oral-pitfall-rules.md](references/oral-pitfall-rules.md)：口播体检裁定手册，含两遍盲检、重说判断阶梯、停顿证据分级、`9:16` 字宽与原字拆卡、片尾假字幕核对
-- [scripts/koubo-checkup.mjs](scripts/koubo-checkup.mjs)：零依赖只读体检脚本（Node 标准库，不联网、不写文件），支持 SRT / VTT / 纯文本 / JSON，输出 Markdown 或 JSON
+- [scripts/koubo-checkup.mjs](scripts/koubo-checkup.mjs)：零依赖只读体检脚本（Node 标准库，不联网、不写文件），支持 SRT / VTT / ASS / LRC / 纯文本 / JSON，输出 Markdown 或 JSON；报告带一眼结论、条目编号和优先复查片段
 - [CHANGELOG.md](CHANGELOG.md)：版本演进记录
 
 ## 【马甲实战】五大精品 Skill 全家桶矩阵（Cross-Skill Entity Graph）

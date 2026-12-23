@@ -22,6 +22,7 @@ import {
   parseTranscript,
   renderMarkdown,
   selectPriorityWindow,
+  serializeReport,
   splitCaptionUnits,
 } from '../scripts/koubo-checkup.mjs';
 
@@ -1244,4 +1245,843 @@ test('多人对话：换了人说话的重复是接话或追问，不进第 ① 
 
   // 行首的「说话人1：」「主持人：」也认
   assert.deepEqual(parseTranscript('主持人：你是哪一年开始创业的？\n嘉宾：我是2015年开始创业的。\n注意：先算账。').cues.map((c) => c.speaker), ['主持人', '嘉宾', undefined]);
+});
+
+// ───────── 报告与输出：一眼结论、编号、紧凑 JSON、执行清单 ─────────
+
+const EXAMPLE_SRT = /```text\n([\s\S]*?)```/.exec(readFileSync(EXAMPLE, 'utf8'))[1];
+const cli = (args, input) => spawnSync(process.execPath, [SCRIPT, ...args], { encoding: 'utf8', ...(input === undefined ? {} : { input }) });
+/** 一份十几分钟的长稿：数字、否定、超长行、长短停顿都很多，第 ① 档只有两处。 */
+const LONG_SRT = (() => {
+  const rows = [];
+  let at = 0;
+  // 六种句子轮着来，相近的句子隔得够远，不会被当成重说
+  const lines = ['开场先把今天要讲的事情交代一下', '', '千万不要在没算清成本之前就盲目扩店', '然后回头再把后台的数据核对一遍', '房租和人工是两块最大的固定支出', '最后留一点时间回答大家的问题'];
+  for (let i = 0; i < 240; i += 1) {
+    let text = lines[i % 6] || `这个月一共卖了${(i + 3) * 10}单`;
+    if (i === 20) text = '今天聊个很多老板踩过的坑，呃今天我们聊一个开店最容易亏钱的坑。';
+    if (i === 130) text = '所以所以这一步不能省';
+    rows.push([at, at + 2400, text]);
+    at += 2400 + (i % 5 === 0 ? 2100 : i % 7 === 0 ? 1000 : 0);
+  }
+  rows.push([at + 300, at + 2000, '最后看房租']);
+  return srt(...rows);
+})();
+
+test('一眼结论：checkTranscript 多一个 summary，数字和三档清单对得上', () => {
+  const report = checkTranscript(EXAMPLE_SRT);
+  // 原有的顶层字段一个不少
+  for (const key of ['tool', 'version', 'readOnly', 'settings', 'input', 'notes', 'findings', 'protected', 'priorityWindow']) assert.ok(key in report, key);
+  const { summary } = report;
+  assert.equal(summary.headline, '必改 1 处｜停顿 2 处共 5.2 秒，都收紧到 0.3 秒最多约省 4.6 秒｜数字待核 1 个｜竖屏超长 3 行｜片尾疑似假字幕：有 1 处');
+  assert.deepEqual(
+    { mustFix: summary.mustFix, needListen: summary.needListen, tierCounts: summary.tierCounts, pauses: summary.pauses, numbersToCheck: summary.numbersToCheck, overlongLines: summary.overlongLines, tailSuspects: summary.tailSuspects },
+    { mustFix: 1, needListen: 0, tierCounts: { 1: 1, 2: 2, 3: 8 }, pauses: { count: 2, totalMs: 5200, tightenToMs: 300, savableMs: 4600 }, numbersToCheck: 1, overlongLines: 3, tailSuspects: 1 },
+  );
+  assert.deepEqual(summary.firstFixes.map((f) => f.id), ['①-1']);
+
+  const long = checkTranscript(LONG_SRT);
+  const gaps = long.findings.filter((f) => f.kind === 'long_pause' || f.kind === 'pause_candidate');
+  assert.equal(long.summary.pauses.count, gaps.length);
+  assert.equal(long.summary.pauses.totalMs, gaps.reduce((sum, f) => sum + f.details.gapMs, 0));
+  assert.equal(long.summary.pauses.savableMs, long.summary.pauses.totalMs - 300 * gaps.length);
+  assert.equal(long.summary.mustFix + long.summary.needListen, long.findings.filter((f) => f.tier === 1).length);
+  assert.equal(long.summary.numbersToCheck, only(long.findings, 'number_check').reduce((n, f) => n + f.details.numbers.length, 0));
+  assert.match(long.summary.headline, /^必改 2 处｜停顿 \d+ 处共 [\d.]+ 秒，都收紧到 0\.3 秒最多约省 [\d.]+ 秒｜数字待核 \d+ 个｜竖屏超长 \d+ 行｜片尾疑似假字幕：无$/u);
+
+  // 疑似的重说单独数；没有时间码就不报秒数；本人的收尾语不算假字幕
+  assert.match(checkTranscript(bare('主要是靠线上渠道', '主要得益于线上渠道的爆发')).summary.headline, /^必改 0 处（另 1 处疑似，需回听）｜/u);
+  const plain = checkTranscript('大家好。我们有 500 家门店。\n\n不要盲目扩店。');
+  assert.match(plain.summary.headline, /｜停顿：没有时间码，看不出来｜数字待核 1 个｜/u);
+  assert.doesNotMatch(plain.summary.headline, /秒/u);
+  assert.equal(checkTranscript(srt(...BODY, [12_400, 14_000, '今天就到这里'])).summary.tailSuspects, 0);
+  assert.match(checkTranscript(srt(...BODY, [12_400, 14_000, '今天就到这里'])).summary.headline, /片尾疑似假字幕：无$/u);
+});
+
+test('每条发现有稳定的短编号，付费版读的字段原样都在', () => {
+  for (const input of [EXAMPLE_SRT, LONG_SRT, PASTE, '大家好。我们有 500 家门店，呃我们有 500 家直营门店。\n\n不要盲目扩店，不要盲目扩店。真的，真的。']) {
+    const report = checkTranscript(input);
+    const ids = report.findings.map((f) => f.id);
+    assert.equal(new Set(ids).size, ids.length, '编号不重复');
+    assert.deepEqual(ids, checkTranscript(input).findings.map((f) => f.id), '同一份输入编号不变');
+    for (const tier of [1, 2, 3]) {
+      const mark = '①②③'[tier - 1];
+      const inTier = report.findings.filter((f) => f.tier === tier);
+      assert.ok(inTier.every((f) => f.id.startsWith(`${mark}-`)));
+      // 表格里逐条列出的从 1 连着排，汇总提示类排在后面
+      const major = inTier.filter((f) => !f.minor).map((f) => Number(f.id.slice(2)));
+      assert.deepEqual(major, major.map((_, i) => i + 1));
+      assert.ok(inTier.filter((f) => f.minor).every((f) => Number(f.id.slice(2)) > major.length));
+    }
+    for (const f of report.findings) {
+      for (const key of ['tier', 'kind', 'label', 'confidence', 'cueIndexes', 'startMs', 'endMs', 'locator', 'quote', 'suggestion', 'reason', 'weight']) assert.ok(key in f, `${f.kind} 缺 ${key}`);
+      assert.doesNotMatch(f.reason, /^\s*\[/u, '原因以事实开头，标记只放在 confidence 里');
+    }
+    assert.ok(report.protected.every((f) => f.id === undefined && f.tier === 0));
+  }
+  // 优先片段里每条的形状不变
+  const win = checkTranscript(EXAMPLE_SRT).priorityWindow;
+  assert.deepEqual(Object.keys(win), ['basis', 'startMs', 'endMs', 'score', 'findings']);
+  assert.deepEqual(Object.keys(win.findings[0]), ['kind', 'label', 'locator', 'weight', 'cueIndexes']);
+  assert.deepEqual(Object.keys(checkTranscript('先算账。\n再选址。').priorityWindow), ['basis', 'startMs', 'endMs', 'from', 'to', 'score', 'findings']);
+});
+
+test('--json：紧凑、结论在前；发现太多时只列最要紧的并写明还有多少，绝不悄悄丢', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'koubo-'));
+  try {
+    const file = join(dir, 'long.srt');
+    writeFileSync(file, LONG_SRT);
+    const full = checkTranscript(LONG_SRT);
+    assert.ok(full.findings.length > 200, '库函数默认返回全部发现');
+
+    const run = cli([file, '--json']);
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout.trim().split('\n').length, 1, '不缩进，一行');
+    const out = JSON.parse(run.stdout);
+    assert.deepEqual(Object.keys(out), ['summary', 'priorityWindow', 'truncated', 'findings', 'protected', 'tool', 'version', 'readOnly', 'settings', 'input', 'notes']);
+    assert.deepEqual(out.summary, JSON.parse(JSON.stringify(full.summary)), '结论按全部发现算，不受截断影响');
+    assert.equal(out.findings.length, 60);
+    assert.equal(out.truncated.total, full.findings.length);
+    assert.equal(out.truncated.shown, 60);
+    assert.equal(out.truncated.omitted.reduce((n, g) => n + g.count, 0), full.findings.length - 60, '没列出的每一条都记了数');
+    assert.ok(out.truncated.omitted.every((g) => g.label && g.where && [1, 2, 3].includes(g.tier)));
+    assert.match(out.truncated.hint, new RegExp(`一共 ${full.findings.length} 条发现.*还有 ${full.findings.length - 60} 条没展开.*--offset 60.*--tier.*--max-findings all`, 'u'));
+    // 第 ① 档全部保留，第 ② ③ 档都有；列出来的每条和库函数给的一模一样
+    const byId = new Map(full.findings.map((f) => [f.id, JSON.parse(JSON.stringify(f))]));
+    assert.deepEqual(out.findings.filter((f) => f.tier === 1).map((f) => f.id), full.findings.filter((f) => f.tier === 1).map((f) => f.id));
+    assert.ok(out.findings.some((f) => f.tier === 2) && out.findings.some((f) => f.tier === 3));
+    for (const f of out.findings) assert.deepEqual(f, byId.get(f.id));
+    assert.ok(out.findings.every((f) => !f.minor), '汇总提示类最后才列');
+    assert.ok(run.stdout.length < 40_000, `体量 ${run.stdout.length}`);
+    assert.ok(run.stdout.length * 4 < JSON.stringify(full, null, 2).length, '比原来带缩进的全量输出小得多');
+
+    // 翻页：几页拼起来正好是全部，不重不漏
+    const seen = [];
+    for (let offset = 0; offset < full.findings.length; offset += 100) {
+      const page = JSON.parse(cli([file, '--json', '--max-findings', '100', '--offset', String(offset)]).stdout);
+      seen.push(...page.findings.map((f) => f.id));
+      assert.equal(page.truncated.offset, offset);
+    }
+    assert.deepEqual([...seen].sort(), full.findings.map((f) => f.id).sort());
+    // 全部列出时没有 truncated，发现与库函数一致
+    const all = JSON.parse(cli([file, '--json', '--max-findings=all']).stdout);
+    assert.equal(all.truncated, undefined);
+    assert.deepEqual(all.findings, JSON.parse(JSON.stringify(full.findings)));
+    // 只看一档
+    const tier2 = JSON.parse(cli([file, '--json', '--tier', '2', '--max-findings', '10']).stdout);
+    assert.deepEqual(tier2.filter, { tier: 2 });
+    assert.ok(tier2.findings.length === 10 && tier2.findings.every((f) => f.tier === 2));
+    assert.equal(tier2.truncated.total, full.summary.tierCounts[2]);
+    assert.doesNotMatch(tier2.truncated.hint, /--tier/u);
+    const tier1 = JSON.parse(cli([file, '--json', '--tier', '1']).stdout);
+    assert.equal(tier1.truncated, undefined);
+    assert.deepEqual(tier1.findings.map((f) => f.kind), ['failed_retake', 'failed_retake']);
+
+    // Markdown 同样受这几个参数控制，并且明说还有多少没展开
+    const md = cli([file]).stdout;
+    assert.match(md, new RegExp(`> 三档一共 ${full.findings.length} 条发现，下面列了最要紧的 60 条；没展开的 ${full.findings.length - 60} 条`, 'u'));
+    assert.match(md, /### 没展开的发现\n\n- 第 [②③] 档 · /u);
+    assert.match(md, /接着看加 `--offset 60`/u);
+    assert.ok(md.length < 12_000, `体量 ${md.length}`);
+    assert.doesNotMatch(cli([file, '--max-findings', 'all']).stdout, /没展开/u);
+
+    for (const args of [['--tier', '4'], ['--tier'], ['--max-findings', '0'], ['--max-findings', 'x'], ['--offset', '-1'], ['--offset', '1.5']]) {
+      const bad = cli([file, ...args]);
+      assert.equal(bad.status, 2, args.join(' '));
+      assert.match(bad.stderr, /用法/u);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+
+  // 库函数版的序列化：不给参数就是全部；「不建议剪」的只留位置、原句和原因
+  const report = checkTranscript('很重要，很重要。不是因为方案贵，不是因为落地难，而是因为门店根本没人跟进。');
+  const lean = JSON.parse(serializeReport(report));
+  assert.equal(lean.findings.length, report.findings.length);
+  assert.ok(lean.protected.length >= 2);
+  for (const f of lean.protected) assert.deepEqual(Object.keys(f), ['kind', 'label', 'cueIndexes', 'locator', 'quote', 'reason']);
+  // 很长的超长行：拆卡结果里已有整句，引用不再全文抄一遍
+  const wide = '第一个原因是你的封面不行。我看了很多人的账号,封面要么字太小,要么颜色太杂,用户刷到的时候根本不知道你在讲什么。';
+  const wideReport = checkTranscript(srt([0, 9000, wide]));
+  const [inLib] = only(wideReport.findings, 'line_overlong');
+  const [inCli] = only(JSON.parse(serializeReport(wideReport)).findings, 'line_overlong');
+  assert.equal(inLib.quote, wide, '库函数里仍是整句');
+  assert.equal(inCli.details.cards.join(''), wide);
+  assert.match(inCli.quote, /^第一个原因是你的封面不行。.{0,12}…（这一行共 \d+ 个字，整句见拆卡结果）$/u);
+});
+
+test('Markdown 报告：结论在范围行下面，标记不重复，模板化的发现并成一行', () => {
+  const md = renderMarkdown(checkTranscript(EXAMPLE_SRT));
+  const lines = md.split('\n');
+  assert.match(lines[2], /^\*\*本次体检范围\*\*/u);
+  assert.equal(lines[4], '**一眼结论**：必改 1 处｜停顿 2 处共 5.2 秒，都收紧到 0.3 秒最多约省 4.6 秒｜数字待核 1 个｜竖屏超长 3 行｜片尾疑似假字幕：有 1 处。');
+  assert.match(md, /\| 编号 \| 位置 \| 原句或现象 \| 建议怎么改 \| 原因 \|/u);
+  assert.match(md, /\| ①-1 \| 00:00:00,400 – 00:00:04,200（第 1 条） \|/u);
+  assert.match(md, /\| ②-1 \| .*纯空白可收紧至 0\.3s 左右 \| \[需看画面\/回听\] 长停顿：/u);
+  assert.match(md, /若为真实收尾致辞则保留 \| \[需回听\] 片尾疑似假字幕：/u);
+  // 每一行里把握标记只出现一次
+  for (const row of lines.filter((l) => /^\| [①②③]-/u.test(l))) assert.equal(row.match(/\[(?:文本可确认|需回听|需看画面\/回听|需看画面)\]/gu).length, 1, row);
+  // 全片不足 30 秒：不再把全表列一遍
+  assert.match(md, /\*\*先听哪一段\*\*：全片只有 20\.4 秒（00:00:00,400 – 00:00:20,800），不用另挑片段/u);
+  assert.doesNotMatch(md, /这一段集中了/u);
+  assert.doesNotMatch(md, /最该先改/u, '短报告里第 ① 档就在眼前，不用再提一遍');
+
+  // 十处数字核对并成一行：每处有编号、位置和数字，模板原因只写一次
+  const numbers = srt(...Array.from({ length: 10 }, (_, i) => [i * 4000, i * 4000 + 3800, `第${i + 1}家店上个月卖了${(i + 2) * 100}单`]));
+  const report = checkTranscript(numbers);
+  const out = renderMarkdown(report);
+  assert.equal(only(report.findings, 'number_check').length, 10);
+  assert.equal(out.match(/整十整百、百分比、金额和日期最容易少听一位/gu).length, 1);
+  const [row] = out.split('\n').filter((l) => l.includes('数字核对：'));
+  assert.match(row, /^\| ③-\d+ 等 10 处 \| 逐处见右 \| /u);
+  for (const f of only(report.findings, 'number_check')) assert.ok(row.includes(`${f.id} 第 ${f.cueIndexes[0]} 条（`) && row.includes(`「${f.details.numbers[0]}」`), f.id);
+  assert.ok(out.length * 2 < 10 * 400 + out.length, '比逐条列省地方');
+  // 只有一两处时照常逐行列
+  assert.match(renderMarkdown(checkTranscript(numbers.split('\n\n').slice(0, 2).join('\n\n'))), /\| ③-\d+ \| 00:00:00,000 – 00:00:03,800（第 1 条） \| 「200单」/u);
+
+  // 超过 30 秒：按编号说这一段集中了什么，不再逐条抄位置
+  const long = renderMarkdown(checkTranscript(LONG_SRT), { maxFindings: 60 });
+  assert.match(long, /\*\*这一段集中了\*\*：(?:[^；。]+ [①②③]-\d+(?:、[①②③]-\d+)*；?)+。/u);
+  // 老的调用方式（不带 summary 和编号的报告对象）照样能出报告
+  const { summary, ...legacy } = checkTranscript(EXAMPLE_SRT);
+  legacy.findings = legacy.findings.map(({ id, ...f }) => f);
+  assert.equal(renderMarkdown(legacy), md);
+});
+
+test('执行清单：只收第 ① 档里文本可确认的，用原句、不带条号；没有就不出这一段', () => {
+  const md = renderMarkdown(checkTranscript(srt([0, 4000, '今天聊个很多老板踩过的坑，呃今天我们聊一个开店最容易亏钱的坑。'], [4200, 7000, '主要是靠线上渠道'], [7000, 10_000, '主要得益于线上渠道的爆发'], [10_200, 13_000, '所以所以这一步不能省'], [13_200, 15_000, '呃、嗯，先算账'])));
+  const section = md.slice(md.indexOf('### 可直接交给剪辑助手的执行清单'));
+  assert.ok(md.trimEnd().endsWith(section.trimEnd()), '放在报告最后');
+  assert.match(section, /只收了第 ① 档里看文字就能确定的 2 处.*执行前先看 20–60 秒样片/u);
+  const items = section.split('\n').filter((l) => /^\d+\. /u.test(l));
+  assert.deepEqual(items, [
+    '1. 00:00:00,000 – 00:00:04,000：删去「今天聊个很多老板踩过的坑，呃」，保留「今天我们聊一个开店最容易亏钱的坑。」',
+    '2. 00:00:10,200 – 00:00:13,000：在「所以所以这一步不能省」这句里，删去重复的「所以」，保留一遍「所以」',
+  ]);
+  assert.doesNotMatch(section, /第 \d+ 条|[①②③]-\d|需回听\]|线上渠道/u, '不带内部编号，需回听的不收');
+  // 文字稿没有时间码，就只写原句
+  const plain = renderMarkdown(checkTranscript('呃今天聊一个开店的坑，呃今天聊一个开店最容易亏钱的坑。'));
+  assert.match(plain, /\n1\. 删去「[^」]+」，保留「[^」]+」\n/u);
+  // 第 ① 档全是需回听、或者根本没有第 ① 档：不出这一段
+  assert.doesNotMatch(renderMarkdown(checkTranscript(bare('主要是靠线上渠道', '主要得益于线上渠道的爆发'))), /执行清单/u);
+  assert.doesNotMatch(renderMarkdown(checkTranscript('先算账。\n再选址。')), /执行清单/u);
+});
+
+test('上限不是 12 时不再说竖屏；读不到文件时说人话；--help 写明横屏怎么调', () => {
+  const text = srt([0, 4000, '我们在全国跑了五十家门店的数据之后发现毛利全被房租吃掉了'], [4200, 6000, '先把这一步的账算清楚再说好吧']);
+  const wide = checkTranscript(text, { maxUnits: 14 });
+  const [over] = only(wide.findings, 'line_overlong');
+  const [edge] = only(wide.findings, 'line_borderline');
+  assert.equal(over.label, '单行超长');
+  assert.equal(edge.label, '单行临界');
+  assert.match(over.reason, /^单行约 \d+ 个字宽，超过你设的单行 14 个字宽的上限/u);
+  const md = renderMarkdown(wide);
+  assert.doesNotMatch(`${md}${JSON.stringify(wide)}`, /竖屏|9:16|右侧按钮/u);
+  assert.match(md, /### ③ 专名\/数字\/断句与末尾幻觉字幕核对（含单行超过 14 个字宽的提醒）/u);
+  assert.match(wide.summary.headline, /｜单行超过 14 个字宽的 1 行｜/u);
+  // 默认 12 的说法不变
+  const tall = checkTranscript(text);
+  assert.equal(only(tall.findings, 'line_overlong')[0].label, '竖屏超长');
+  assert.match(only(tall.findings, 'line_overlong')[0].reason, /超过竖屏 12 个字的上限，容易缩字或撞上右侧按钮$/u);
+  assert.match(renderMarkdown(tall), /（含 `9:16` 竖屏单行字数超长提醒）/u);
+
+  const missing = cli([join(tmpdir(), 'koubo-not-here.srt')]);
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /^体检失败：找不到文件：.*koubo-not-here\.srt。请检查路径和文件名.*换成 - 从标准输入传入\n$/u);
+  const folder = cli([tmpdir()]);
+  assert.equal(folder.status, 1);
+  assert.match(folder.stderr, /^体检失败：给的是一个文件夹：.*请指定里面具体的字幕或文字稿文件/u);
+  for (const run of [missing, folder]) assert.doesNotMatch(run.stderr, /ENOENT|EISDIR|no such file|illegal operation/u);
+
+  const help = cli(['--help']);
+  assert.equal(help.status, 0);
+  assert.match(help.stdout, /--max-units 12 .*横屏可以调大：16:9 常用 18–20，按你的字号调整/u);
+  for (const flag of ['--json', '--pause-ms', '--tier 1|2|3', '--max-findings 60', '--offset 0']) assert.ok(help.stdout.includes(flag), flag);
+});
+
+// ───────── 拆卡断点 ─────────
+
+test('拆卡：日期、数字和单位、满减、比例、连着的英文名不拆，引号不落单，不留一个字的孤卡', () => {
+  const cases = [
+    ['3月15号上线，到6月30号一共卖了十二万八千单。', ['3月15号', '6月30号', '十二万八千单']],
+    ['我们用的是Claude Code和Cursor这两个AI编程工具', ['Claude Code', 'Cursor']],
+    ['它的电池容量是4685毫安时比上一代大了9%', ['4685毫安时', '9%']],
+    ['我们上个月做了一个测试，把满减从满30减15改成了满40减12，', ['满30减15', '满40减12']],
+    ['第三，我们店上个月做了一个测试，把满减从满30减15改成了满40减12，结果订单量只掉了百分之八。', ['满30减15', '满40减12', '百分之八']],
+    ['比如说你写"如何提升自己",这种选题谁都能写,你没有任何优势。', ['"如何提升自己"']],
+    ['这款显示器是27英寸4K分辨率144赫兹刷新率', ['27英寸', '144赫兹']],
+    ['这台电脑是16英寸的屏幕刷新率120赫兹重量只有1.6公斤', ['16英寸', '120赫兹', '1.6公斤']],
+    ['价格是999美金内存32GB硬盘1TB', ['999美金', '32GB', '1TB']],
+    ['投放ROI是1比3.5，也就是花一块钱赚三块五。', ['1比3.5']],
+    ['我们从2019年到2024年一共开了300到500家店', ['2019年到2024年', '300到500家']],
+    ['活动时间是2024年12月31号晚上8点到第二天凌晨2点', ['2024年12月31号']],
+    ['我用 Final Cut Pro 和 DaVinci Resolve 剪了三年视频', ['Final Cut Pro', 'DaVinci Resolve']],
+    ['大家好今天我们来评测一下iPhone 16 Pro', ['iPhone 16 Pro']],
+    ['去年营收做到三个亿今年的目标是五个亿左右', ['三个亿', '五个亿']],
+    ['体重从180斤减到了130斤一共用了6个月', ['180斤', '130斤', '6个月']],
+    ['好,以上就是今天的全部内容,如果觉得有用的话记得点赞关注,我们下期见。', []],
+    ['他说“先算账，再开店”，我说“对，就是这个意思”。', []],
+  ];
+  for (const [text, whole] of cases) {
+    const cards = assertCards(text, whole);
+    for (const card of cards) {
+      assert.ok((card.match(/[\p{L}\p{N}]/gu) ?? []).length >= 2, `孤卡「${card}」：${cards.join(' | ')}`);
+      assert.doesNotMatch(card, /[“「『(（]\s*$/u, `左引号落在卡尾：${cards.join(' | ')}`);
+    }
+    // 直引号成对：一张卡里不会只剩一个孤零零的引号贴在边上
+    assert.ok(cards.every((card) => !/^"[，。,]|[^，。,"]"$/u.test(card.trim()) || (card.match(/"/g) ?? []).length % 2 === 0), cards.join(' | '));
+  }
+  assert.deepEqual(splitCaptionUnits('3月15号上线，到6月30号一共卖了十二万八千单。'), ['3月15号上线，到6月30号', '一共卖了十二万八千单。']);
+  assert.deepEqual(splitCaptionUnits('比如说你写"如何提升自己",'), ['比如说你写', '"如何提升自己",']);
+  assert.deepEqual(splitCaptionUnits('我们上个月做了一个测试，把满减从满30减15改成了满40减12，'), ['我们上个月做了一个测试，', '把满减从满30减15', '改成了满40减12，']);
+  // 有句号可断时，不把上一句的结尾和下一句的开头塞进同一张卡
+  const cards = assertCards('第二个原因是你的选题太泛了。比如说你写"如何提升自己",这种选题谁都能写,你没有任何优势。你要写"30岁转行做产品经理的第一年,我踩过的5个坑"。');
+  for (const card of cards) assert.doesNotMatch(card, /[。！？][^。！？"”]+$/u, `跨句：${card}`);
+  // 「每GB 5块钱」里的 5 跟后面的单位走
+  assertCards('每个月流量是100GB超出之后按每GB 5块钱收费', ['100GB', '5块钱']);
+  // 合起来比一张卡还宽的英文串照旧能拆，不会整句拆不了
+  assertCards('MING PAO CANADA MING PAO TORONTO', ['CANADA', 'TORONTO']);
+  assertCards('我们在2023年12月31号到2024年12月31号之间一共开了三百家', [], 8);
+  // 横屏上限同样成立
+  assertCards('我用 Final Cut Pro 和 DaVinci Resolve 剪了三年视频', ['Final Cut Pro', 'DaVinci Resolve'], 18);
+  // 示例里的三句拆法不变
+  assert.deepEqual(splitCaptionUnits('我们在全国跑了 50 家门店的数据之后发现单点毛利其实全被房租吃掉了'), ['我们在全国', '跑了 50 家门店的数据之后', '发现单点毛利', '其实全被房租吃掉了']);
+  assert.deepEqual(splitCaptionUnits('所以千万不要在没算清复够率之前盲目扩店。'), ['所以千万不要', '在没算清复够率之前', '盲目扩店。']);
+});
+
+// ───────── 复核发现的四个小问题 ─────────
+
+test('优先复查片段：有文本可确认的必改项时，窗口至少盖住一处；没有时照旧取分最高的一段', () => {
+  const rows = Array.from({ length: 60 }, (_, i) => [i * 2000, i * 2000 + 1800, '先算账再选址']);
+  rows[2][2] = '今天聊个很多老板踩过的坑，呃今天我们聊一个开店最容易亏钱的坑。';
+  for (const i of [40, 41, 42, 43]) rows[i][2] = `去年开了 ${i}0 家门店营收 ${i}00 万`;
+  rows[58][2] = '最后看房租';
+  const report = checkTranscript(srt(...rows));
+  const [fix] = report.findings.filter((f) => f.tier === 1);
+  assert.equal(fix.confidence, TAG_TEXT);
+  const win = report.priorityWindow;
+  assert.ok(win.startMs <= fix.startMs && win.endMs >= fix.endMs, `窗口 ${win.startMs}–${win.endMs} 没盖住 ${fix.startMs}`);
+  assert.ok(win.findings.some((f) => f.kind === 'failed_retake'));
+  assert.ok(win.endMs - win.startMs >= 20_000 && win.endMs - win.startMs <= 30_000);
+  assert.deepEqual(Object.keys(win), ['basis', 'startMs', 'endMs', 'score', 'findings']);
+  assert.equal(win.score, win.findings.reduce((sum, f) => sum + f.weight, 0));
+  // 去掉那句重说，窗口回到数字最密的一段
+  rows[2][2] = '先算账再选址';
+  const dense = checkTranscript(srt(...rows)).priorityWindow;
+  assert.ok(dense.startMs >= 60_000 && dense.endMs >= 87_800, `${dense.startMs}–${dense.endMs}`);
+
+  // 没有时间码时同样如此
+  const lines = Array.from({ length: 60 }, (_, i) => `第${i + 1}步先把这一步的账算清楚然后再去谈下一步的事情。`);
+  lines[2] = '今天聊个很多老板踩过的坑，呃今天我们聊一个开店最容易亏钱的坑。';
+  for (const i of [40, 41, 42, 43]) lines[i] = `去年开了 ${i}0 家门店营收 ${i}00 万。`;
+  const text = checkTranscript(lines.join('\n'));
+  assert.equal(text.priorityWindow.basis, 'text');
+  assert.ok(text.priorityWindow.findings.some((f) => f.kind === 'failed_retake'));
+
+  // 第 ① 档只有需回听的疑似项时窗口不强求，但报告开头要点出最该先改的几处
+  const soft = Array.from({ length: 60 }, (_, i) => [i * 2000, i * 2000 + 1800, `第${i + 1}步先把账算清楚`]);
+  soft[2][2] = '主要是靠线上渠道';
+  soft[3][2] = '主要得益于线上渠道的爆发';
+  for (const i of [40, 41, 42, 43]) soft[i][2] = `去年开了 ${i}0 家门店营收 ${i}00 万`;
+  const softReport = checkTranscript(srt(...soft));
+  assert.deepEqual(softReport.findings.filter((f) => f.tier === 1).map((f) => f.confidence), ['[需回听]']);
+  assert.ok(softReport.priorityWindow.startMs >= 60_000);
+  const md = renderMarkdown(softReport);
+  assert.match(md, /\*\*最该先改\*\*：①-1 00:00:04,000 – 00:00:07,800（第 3 条至第 4 条）「主要是靠线上渠道 \/ 主要得益于线上渠道的爆发」（需回听）。/u);
+  assert.match(md, /这一段里没有第 ① 档的重说；要动刀的地方先看开头「最该先改」的几处/u);
+  assert.deepEqual(softReport.summary.firstFixes.map((f) => f.id), ['①-1']);
+});
+
+test('摘录不截断英文词和数字', () => {
+  const quoteOf = (text, kind = 'negation_neighborhood') => only(detectProtectedTerms(text), kind)[0];
+  const neg = quoteOf('不是因为难而是因为没人用ChatCut这类工具');
+  assert.deepEqual(neg.details.negations, ['不是因为难而是', '没人用ChatCut']);
+  assert.doesNotMatch(neg.quote, /Cha(?!tCut)/u);
+  assert.deepEqual(quoteOf('预算没有超过15000元就可以').details.negations, ['没有超过15000']);
+  assert.deepEqual(quoteOf('增长不到2.5%就别投').details.negations, ['不到2.5%', '别投']);
+  assert.deepEqual(quoteOf('不要买MacBook Pro这种').details.negations, ['不要买MacBook']);
+  // 原有的摘法不变：否定词后面带五个字，遇到标点即止
+  assert.deepEqual(quoteOf('所以千万不要在没算清复够率之前盲目扩店。').details.negations, ['千万不要在没算清复', '没算清复够率']);
+  assert.deepEqual(quoteOf('沒有訂閱的朋友記得按讚').details.negations, ['沒有訂閱的朋友'], '繁体稿摘的是原字');
+  // 括号里的上下文、位置里的原句开头同样不把英文词截成半个
+  const number = quoteOf('我们现在主要用的工具是ChatCut和WorkBuddy这两个，500家门店都在用', 'number_check');
+  assert.match(number.quote, /（我们现在主要用的工具是ChatCut和WorkBuddy…）$/u);
+  const report = checkTranscript('大家好。今天聊WorkBuddy和ChatCut这两个工具有500家门店在用。');
+  assert.match(only(report.findings, 'number_check')[0].locator, /「今天聊WorkBuddy…」$/u);
+});
+
+test('句中的整句重复不算片尾回声：后面还有正文就按重说报', () => {
+  const again = '所以说选址是最重要的。';
+  for (const input of [`${again}${again}接下来讲人效`, `第一点。\n${again}${again}接下来讲人效\n然后是第三点。\n最后一点`, srt([0, 2000, '先看这一段。'], [2200, 4200, again], [4400, 6400, again], [6600, 8600, '接下来讲人效'])]) {
+    const report = checkTranscript(input);
+    assert.deepEqual(report.findings.filter((f) => f.kind.startsWith('tail_')), [], input);
+    assert.deepEqual(report.findings.filter((f) => f.tier === 1).map((f) => [f.kind, f.confidence]), [['failed_retake', '[需回听]']], input);
+  }
+  // 真在片尾的回声照旧：最后一条重复、重复之后只剩假字幕、连着重复到结尾
+  const tails = (...last) => checkTranscript(srt([0, 2000, '先看这一段。'], [2200, 4200, '所以先把样片给你看。'], [9500, 11_500, '所以先把样片给你看。'], ...last)).findings.filter((f) => f.kind.startsWith('tail_') || f.tier === 1);
+  assert.deepEqual(tails().map((f) => [f.kind, f.cueIndexes]), [['tail_duplicate_candidate', [3]]]);
+  assert.deepEqual(tails([12_000, 13_000, '谢谢观看']).map((f) => [f.kind, f.cueIndexes]), [['tail_duplicate_candidate', [3]], ['tail_hallucination_candidate', [4]]]);
+  assert.deepEqual(tails([12_000, 14_000, '所以先把样片给你看。']).map((f) => [f.kind, f.cueIndexes]), [['tail_duplicate_candidate', [3, 4]]]);
+});
+
+test('「三个亿」和「3亿」是同一个数', () => {
+  const contrasts = (text) => only(detectRetakes(text), 'number_or_polarity_contrast');
+  assert.deepEqual(contrasts('营收三个亿，营收3亿'), []);
+  assert.deepEqual(kinds(detectRetakes('营收三个亿，营收3亿')), kinds(detectRetakes('营收三亿，营收3亿')), '和「三亿，3亿」同样对待');
+  assert.deepEqual(contrasts('今年做到一个亿，今年做到1亿'), []);
+  assert.deepEqual(contrasts(bare('去年营收做到了三个亿', '去年营收做到了3亿')), []);
+  // 数值真不一样的照样提醒
+  assert.equal(contrasts('营收三个亿，营收5亿').length, 1);
+  assert.equal(contrasts('营收三个亿，营收三十个亿').length, 1);
+  const numbers = (text) => only(detectProtectedTerms(text), 'number_check').flatMap((f) => f.details.numbers);
+  assert.deepEqual(numbers('营收三个亿，营收3亿'), ['三个亿', '3亿']);
+  assert.deepEqual(numbers('一年赚十个亿不难'), ['十个亿']);
+  assert.deepEqual(numbers('前后投了3个亿进去'), ['3个亿']);
+  assert.deepEqual(numbers('投了五个万进去'), ['五个万']);
+  // 「个」是真量词时不受影响
+  assert.deepEqual(numbers('我们见了三个亿万富翁'), []);
+  assert.deepEqual(numbers('他开了两个万达广场店'), []);
+  assert.deepEqual(numbers('我们开了三个店'), []);
+});
+
+// ───────── 对抗测试补的回归：重说判定 ─────────
+
+const sureCuts = (input) => detectRetakes(input).filter((f) => f.kind === 'failed_retake' && f.confidence === TEXT_TAG);
+
+test('序号和叹词不是卡壳：「一、一定…」「哎，哎呀…」不给删除建议', () => {
+  // 成串的序号整个不报
+  assert.deepEqual(retakesOf('一、一定要先算账。二、二次复购要盯紧。三、三个月复盘一次。'), []);
+  assert.deepEqual(retakesOf('甲、甲方的要求要听。乙、乙方的利益也要保。'), []);
+  // 单独一个数字开头：可能是卡壳，也可能是序号，最多请人回听
+  for (const text of ['一，一定要先算账', '二、二次复购要盯紧', '十，十分重要的一点', '三，三十家店']) {
+    assert.deepEqual(sureCuts(text), [], text);
+    assert.ok(retakesOf(text).every((f) => f.confidence === AUDIO_TAG), text);
+  }
+  // 叹词、招呼本身就是一句话
+  for (const text of ['哎，哎呀这个事情我跟你讲', '哇，哇塞这也太便宜了吧', '嗨，嗨大家好我是老陈', '喂，喂喂喂听得到吗']) {
+    assert.deepEqual(retakesOf(text), [], text);
+  }
+  // 真卡壳照旧
+  assert.deepEqual(judge('销、销售额上升了'), ['failed_retake[文本可确认]']);
+});
+
+test('中间夹着语气词的排比仍是排比：句式相同、内容不同的两句不给文本可确认的删除建议', () => {
+  for (const input of [
+    '做产品要用心，呃，做服务要用心。',
+    '我们卖的是产品，嗯，我们卖的是服务。',
+    '早上发一条，嗯，中午发一条，呃，晚上再发一条。',
+    '你可以选择放弃，嗯，你可以选择坚持。',
+    '对客户要真诚，那个，对员工要真诚。',
+    '开店要看位置，呃开店要看人流，呃开店还要看租金。',
+    '他是我们的区域经理，呃，他是我们的店长。',
+    '你要知道你的客户是谁，呃，你的对手是谁。',
+    // 只是碰巧同样的开头，说的是两件事
+    '我们卖的是产品，呃，我们的目标是一百家直营店。',
+    // 后一句更短：删前一句会丢掉「直营店」
+    '我们开了五十家直营店，呃，我们开了五十家。',
+    bare('做产品要用心', '呃做服务要用心'),
+    '做產品要用心，呃，做服務要用心。',
+  ]) {
+    const found = retakesOf(input);
+    assert.deepEqual(found.filter((f) => f.confidence === TEXT_TAG), [], input);
+    for (const f of found) assert.doesNotMatch(f.suggestion, /^删前保后/u, input);
+  }
+  // 后一句真的把前一句重新说完整了，照旧是文本可确认的重说
+  for (const input of [
+    '今天聊个很多老板踩过的坑，呃今天我们聊一个开店最容易亏钱的坑。',
+    '我们有 500 家门店，呃我们有 500 家直营门店。',
+    '晚上发一条，呃，晚上再发一条。',
+    '我们的目标是，呃，我们卖的是服务。',
+    '用AI写脚本，呃，用AI写脚本的时候要注意。',
+    // 有明确的改口标记，后一句从同一处重说
+    '他是我们的店长，啊不对，他是我们的区域经理。',
+    '我们做的是加盟，不对不对，我们做的是直营。',
+    '周一上线，口误，周二上线。',
+    '毛利率百分之三十，我说错了，是净利率百分之三十。',
+  ]) {
+    assert.deepEqual(judge(input), ['failed_retake[文本可确认]'], input);
+  }
+});
+
+test('改口后只更正了半截、或接的是另一句话：不整句删前一句，只提示回听改口范围', () => {
+  for (const input of ['我们公司在杭州，嗯不是不是，在苏州。', '他是我们的店长，啊不对，好的。', '先算账再选址，啊不对，第一步选址。', '我觉得可以，啊不对，可以做。', '我们公司总部在杭州，啊不对，总部在苏州。']) {
+    assert.deepEqual(sureCuts(input), [], input);
+    assert.deepEqual(kinds(retakesOf(input)), ['restart_marker'], input);
+  }
+});
+
+test('「等一下」「重来」是正经台词时不当改口标记', () => {
+  for (const input of ['别急，等一下，别急。', '先别买，等等，先别买。']) {
+    assert.deepEqual(sureCuts(input), [], input);
+    assert.ok(retakesOf(input).every((f) => f.confidence === AUDIO_TAG && !/^删前保后/u.test(f.suggestion)), input);
+  }
+  // 「失败了就重来」整句说了两遍：「重来」是台词，不是改口
+  assert.deepEqual(kinds(detectRetakes('失败了就重来，失败了就重来，没什么大不了。')), ['emphasis_protected']);
+  for (const f of detectRetakes('拍得不好就重录，拍得不好就重录一遍。')) assert.doesNotMatch(f.reason, /改口|语气词/u);
+  // 真改口照旧：标记后面从同一处重说
+  assert.deepEqual(judge(bare('这个功能在设置里面重来', '这个功能在设置的隐私里面')), ['failed_retake[文本可确认]']);
+});
+
+test('「说错了重来」连着说也认；「不对」前后只差一两个字的短句请人回听', () => {
+  for (const input of ['第一步选品，说错了重来，第一步选址。', bare('第一步是选品', '说错了重来', '第一步是选址')]) {
+    const [f, ...rest] = retakesOf(input);
+    assert.equal(rest.length, 0, input);
+    assert.equal(f.kind, 'failed_retake', input);
+    assert.equal(f.confidence, TEXT_TAG, input);
+    assert.match(f.details.removed, /^第一步是?选品.*说错了重来/u, input);
+    assert.match(f.details.kept, /^第一步是?选址/u, input);
+  }
+  const [fix, ...more] = retakesOf('我叫老陈，不对，我叫老张，哈哈开个玩笑。');
+  assert.equal(more.length, 0);
+  assert.equal(fix.kind, 'repeat_candidate');
+  assert.equal(fix.confidence, AUDIO_TAG);
+  assert.match(fix.reason, /不对/u);
+});
+
+test('无标点的一条里，前一句的结尾接后一句的开头不当卡壳；应答词连说只请人回听', () => {
+  const [edge] = retakesOf('这些钱是老板的老板的钱你别动');
+  assert.equal(edge.confidence, AUDIO_TAG);
+  assert.match(edge.reason, /两句话/u);
+  // 前半截明显没说完的照旧
+  assert.deepEqual(judge('你想要的你想要的生活是什么'), ['failed_retake[文本可确认]']);
+  assert.deepEqual(judge('我们我们当时算了一笔账'), ['failed_retake[文本可确认]']);
+  const [answer] = retakesOf('可以可以没问题');
+  assert.equal(answer.confidence, AUDIO_TAG);
+  assert.deepEqual(judge('我们可以可以做到的'), ['failed_retake[文本可确认]']);
+});
+
+test('粤语「唔」、方言「额」不是语气词：不把词从中间切开', () => {
+  for (const input of ['唔好意思，唔好意思啊各位。', '额滴神啊，额滴神啊。', '我唔知，我唔知道点解会咁样。']) {
+    const found = detectRetakes(input);
+    assert.deepEqual(only(found, 'filler_run'), [], input);
+    assert.deepEqual(found.filter((f) => f.confidence === TEXT_TAG && f.tier === 1), [], input);
+    for (const f of found) assert.doesNotMatch(`${f.details?.removed ?? ''}`, /^(?:好意思|滴神啊)/u, input);
+  }
+  // 单独出现的「唔」「额」仍是语气词
+  assert.deepEqual(only(detectRetakes('呃、额、唔，那个，先看第一页。'), 'filler_run').length, 1);
+});
+
+test('片尾回声的理由要说实话：只是上一句的结尾时不说「一字不差」', () => {
+  const tail = (...lines) => only(checkTranscript(srt(...lines.map((text, i) => [i * 2200, i * 2200 + 2000, text]))).findings, 'tail_duplicate_candidate');
+  const [suffix] = tail('先看这一段数据', '你们说要不要现在做', '要现在做');
+  assert.match(suffix.reason, /^和前面台词的结尾一字不差/u);
+  const [exact] = tail('先看这一段数据', '所以先把样片给你看', '所以先把样片给你看');
+  assert.match(exact.reason, /^和前一句台词一字不差/u);
+});
+
+test('「不是不能」是双重否定，不是「是不是」式的正反问', () => {
+  const negs = (text) => only(detectProtectedTerms(text), 'negation_neighborhood').flatMap((f) => f.details.negations);
+  assert.deepEqual(negs('所以不是不能做活动，而是不能只做活动。'), ['不是不能做活动', '不能做活动', '不能只做活动']);
+  assert.equal(negs('这个要不会算账就别开店').length, 2);
+  // 正反问照旧不算否定
+  for (const text of ['你说是不是这个道理', '要不要现在做', '能不能再便宜点', '好不好用试了才知道']) assert.deepEqual(negs(text), [], text);
+  assertCards('所以不是不能做活动而是不能只做活动', ['不是不能', '不能只做']);
+});
+
+// ───────── 对抗测试补的回归：拆卡断点 ─────────
+
+const CLAUSE_END_RE = /[，。！？；：,!?;]["”’」』）)]*\s*$/u;
+// 甩在行尾最别扭的虚词（「现在」「得到」「目的」这类实词不算）
+const DANGLING_END_RE = /(?:(?<![现存实内外潜所自])在|(?<![得达收遇做想看听找拿提感])到|(?<![一火])把|(?<![总温平缓柔附饱共])和|(?<![目真确总正]|^.{0,8}的)是|(?<!目)的|[与跟被从]|因为|所以|但是|如果|然后|而且|或者)$/u;
+
+test('拆卡：每个分句都放得下时只在标点处断，宁可多一张卡', () => {
+  assert.deepEqual(splitCaptionUnits('第一步先算账，第二步再选址，第三步才是招人，顺序不能反。'), ['第一步先算账，', '第二步再选址，', '第三步才是招人，', '顺序不能反。']);
+  assert.deepEqual(splitCaptionUnits('第一，选址要看人流；第二，装修别超预算；第三，开业前三个月盯紧复购。'), ['第一，选址要看人流；', '第二，装修别超预算；', '第三，', '开业前三个月盯紧复购。']);
+  for (const [text, max] of [
+    ['先看房租，再看人工，最后看复购，这三样算不清就别开店。', 12],
+    ['你要知道，开店不是请客吃饭，是要真金白银往里砸的。', 12],
+    ['不是因为方案贵，不是因为落地难，而是因为门店根本没人跟进。', 12],
+    ['所以我的建议是，先别急着扩店，把单店模型跑通了再说。', 12],
+    ['这款产品原价 299，今天直播间只要 99，还送价值 59 的赠品。', 12],
+    ['早上发一条，中午发一条，晚上再发一条，坚持三个月。', 10],
+    ['早上发一条，中午发一条，晚上再发一条，坚持三个月。', 8],
+    ['第一步先算账,第二步再选址,第三步才是招人,顺序不能反。', 12],
+    ['大家好，我是老陈，今天聊聊加盟店到底能不能做，值不值得做。', 18],
+  ]) {
+    const cards = assertCards(text, [], max);
+    assert.ok(text.split(/(?<=[，。！？；：,!?;])/u).every((clause) => measureLineUnits(clause) <= max * 100), `样例本身有超长分句：${text}`);
+    for (const card of cards) assert.match(card, CLAUSE_END_RE, `断在分句中间：${cards.join(' | ')}`);
+  }
+});
+
+test('拆卡：分句本身超长才在里面断，不把「到、在、把、和、的、是」和连词甩在行尾，也不把前后两句的半截拼成一张', () => {
+  const cases = [
+    ['这个模板在三月十五号上线，到现在一共用了一百二十多次。', 12],
+    ['这个模板上线，到现在一共用了一百二十多次。', 12],
+    ['如果复购率能从 18% 提到 25%，单店毛利可以多出 4 万块钱一个月。', 12],
+    ['我们在全国跑了 50 家门店的数据之后发现单点毛利其实全被房租吃掉了', 12.5],
+    ['这个功能是在设置里面的隐私选项下面打开的', 12],
+    ['其实很多人不知道的是开一家奶茶店的成本远比你想象的要高得多', 12],
+    ['他们把所有的预算都花在了投流和请达人上面结果没有复购', 12],
+    ['我把这个表格发给了我们公司的运营和设计还有财务的同事', 12],
+    ['我们公司今年的营收大概是三个亿', 12],
+    ['你会发现老客的贡献是新客的四倍', 12],
+    ['那私域的投入产出比其实不高', 12],
+    ['房租占比不能超过营业额的百分之十五', 12],
+    ['不是因为难而是因为没人用ChatCut这类工具', 12],
+    ['今天这期视频我想跟大家聊一下,为什么你做小红书做了三个月,粉丝还是不到一千。', 12],
+    ['这个钱到底该不该花其实取决于你对未来三年的判断', 12],
+    ['我们从 2019 年开始做私域，到 2024 年一共沉淀了 35.8 万会员。', 12],
+    ['用 ChatCut 剪口播，比用 Premiere Pro 快了不止三倍，而且不用学。', 12],
+    ['因为房租太贵所以我们决定把店搬到二楼去但是客流一下子少了一半', 12],
+    ['我们的目标是在今年年底之前把直营店开到一百家', 12],
+    ['每天早上九点到晚上十点，我们的店员都要在门口迎接每一位进店的顾客。', 15],
+  ];
+  for (const [text, max] of cases) {
+    const cards = assertCards(text, [], max);
+    const clauses = text.split(/(?<=[，。！？；：,!?;])/u);
+    let at = 0;
+    for (const [k, card] of cards.entries()) {
+      const end = at + card.length;
+      assert.ok((card.match(/[\p{L}\p{N}]/gu) ?? []).length >= 2, `孤卡「${card}」：${cards.join(' | ')}`);
+      if (k < cards.length - 1) assert.doesNotMatch(card.trim(), DANGLING_END_RE, `虚词甩在行尾「${card}」：${cards.join(' | ')}`);
+      // 放得下的分句不从中间断
+      let from = 0;
+      for (const clause of clauses) {
+        const to = from + clause.length;
+        if (measureLineUnits(clause) <= max * 100) assert.ok(!(end > from && end < to), `放得下的分句「${clause}」被拆开：${cards.join(' | ')}`);
+        from = to;
+      }
+      // 一张卡不能既从半句起头、又跨过标点、还停在半句上
+      const startsMidway = at > 0 && !CLAUSE_END_RE.test(text.slice(0, at));
+      const endsMidway = end < text.length && !CLAUSE_END_RE.test(card);
+      assert.ok(!(startsMidway && endsMidway && /[，。！？；：,!?;]/u.test(card.trim().slice(0, -1))), `两头都是半句「${card}」：${cards.join(' | ')}`);
+      at = end;
+    }
+  }
+  // 否定词和紧跟着的词不拆开，比「不把虚词留在行尾」优先
+  assert.deepEqual(splitCaptionUnits('所以千万不要盲目扩店', { maxUnits: 8 }), ['所以', '千万不要盲目扩店']);
+  assert.deepEqual(splitCaptionUnits('房租占比不能超过营业额的百分之十五'), ['房租占比不能超过', '营业额的百分之十五']);
+  assertCards('我们跑了500家门店所以千万不要一上来就买最贵的方案', ['千万不要一上来'], 8);
+  // 新卡不以「的、了」开头
+  for (const [text, max] of [['房租占比不能超过营业额的百分之十五', 8], ['你会发现老客的贡献是新客的四倍', 8], ['我们公司今年的营收大概是三个亿', 10], ['我们算过一笔账，一个老客一年能贡献大概一千五百块钱的营收', 8]]) {
+    for (const card of assertCards(text, [], max)) assert.doesNotMatch(card, /^[的了吗呢吧]/u, `${max}：${card}`);
+  }
+  // 「该不该」「能不能」是一个整体
+  assertCards('这个钱到底该不该花其实取决于你对未来三年的判断', ['该不该花']);
+  assertCards('大家好，我是老陈，今天这期视频我们来聊聊加盟店到底能不能做。', ['能不能做']);
+  // 从长句里掰下来的两三个字不单独成卡
+  for (const text of ['这是第248句普通的口播内容，没有什么特别的地方需要注意。', '那私域的投入产出比其实不高']) {
+    const cards = assertCards(text);
+    for (const card of cards) assert.ok(measureLineUnits(card) >= 300 || CLAUSE_END_RE.test(card) && !/[\p{L}\p{N}]/u.test(text[text.indexOf(card) - 1] ?? '，'), `碎卡「${card}」：${cards.join(' | ')}`);
+  }
+});
+
+test('拆卡：数字后面跟着半角逗号时，「百分之三十五」照样不拆', () => {
+  assertCards('ROI是1比3.5,百分之三十五的人会复购第二次', ['1比3.5', '百分之三十五']);
+  assertCards('客单价涨到了1,200,百分之二十的人还是会买单的', ['1,200', '百分之二十']);
+  assertCards('上个月卖了3500,百分之八十都是老客复购带来的', ['3500', '百分之八十']);
+});
+
+// ───────── 对抗测试补的回归：报告里给人看的摘录、计数口径、体量 ─────────
+
+test('否定词保护给人看的摘录不停在词中间：带到完整的词或标点为止', () => {
+  const neg = (text) => only(detectProtectedTerms(text), 'negation_neighborhood')[0];
+  const cases = {
+    '所以千万不要在没算清复够率之前盲目扩店。': ['千万不要在没算清复够率之前'],
+    '千万不要在没算清复购率之前盲目扩店。': ['千万不要在没算清复购率之前'],
+    '所以不是不能做活动，而是不能只做活动。': ['不是不能做活动', '不能只做活动'],
+    '别在高峰期发布视频': ['别在高峰期发布视频'],
+    '没有人会为你的情怀买单': ['没有人会为你的情怀'],
+    '不是因为难而是因为没人用ChatCut这类工具': ['不是因为难', '没人用ChatCut'],
+    '预算没有超过15000元就可以': ['没有超过15000元'],
+    '沒有訂閱的朋友記得按讚': ['沒有訂閱的朋友'],
+  };
+  for (const [text, quotes] of Object.entries(cases)) {
+    const f = neg(text);
+    assert.deepEqual(f.details.negationQuotes, quotes, text);
+    assert.ok(f.quote.startsWith(quotes.map((q) => `「${q}」`).join('')), `${text} → ${f.quote}`);
+    assert.doesNotMatch(f.quote, /「[^」]*(?:没算清复|做活|为你的情)」/u, text);
+    for (const q of quotes) assert.ok(text.includes(q), `摘录必须是原字：${q}`);
+  }
+  // 并成一行的清单里用的也是完整的摘录
+  const rows = Array.from({ length: 6 }, (_, i) => [i * 3000, i * 3000 + 2500, `第${i + 1}点千万不要在没算清复购率之前盲目扩店`]);
+  const md = renderMarkdown(checkTranscript(srt(...rows)));
+  assert.doesNotMatch(md, /没算清复」/u);
+  assert.match(md, /「千万不要在没算清复购率之前」/u);
+});
+
+test('一眼结论里每个数的口径写明白：贴近上限的行、句内疑似停顿、一处多个数字都不让人对不上', () => {
+  const report = checkTranscript(
+    srt(
+      [0, 3000, '去年我们在华东开了 50 家，今年开到 500 家门店。'],
+      [3200, 9000, '很多人觉得'],
+      [12_000, 15_000, '这一行正好是十二个字的宽'],
+      [15_200, 18_000, '先把账算清楚再说'],
+    ),
+  );
+  const { summary } = report;
+  // 原有的几个数含义不变
+  assert.equal(summary.overlongLines, only(report.findings, 'line_overlong').length);
+  assert.equal(summary.numbersToCheck, 2);
+  assert.equal(summary.pauses.count, 1);
+  // 新增的可选键：把「另外还有什么没算进去」说出来
+  assert.equal(summary.borderlineLines, 1);
+  assert.equal(summary.numberPlaces, 1);
+  assert.equal(summary.otherTier2, report.summary.tierCounts[2] - 1);
+  assert.ok(summary.otherTier2 >= 1, '样例里要有一处句内疑似停顿');
+  assert.equal(summary.countNotes.length, 3);
+  assert.match(summary.countNotes.join('\n'), /停顿只数两条字幕之间的空白.*另有 \d+ 处.*第 ② 档/u);
+  assert.match(summary.countNotes.join('\n'), /数字按个数算，2 个数字出在 1 处/u);
+  assert.match(summary.countNotes.join('\n'), /超长只数超过上限的行.*另有 1 行贴近上限但没超/u);
+  const md = renderMarkdown(report);
+  assert.match(md, /\*\*一眼结论\*\*：.*。\n\n\*\*计数口径\*\*：停顿只数.*；数字按个数算.*；.*另有 1 行贴近上限但没超.*。\n/u);
+  assert.match(md, /\| — \| 第 3 条 \| 单行贴近 12 个字宽的上限（没超，不计入上面的超长行数） \|/u);
+  // 没有容易对不上的地方时不多这一行，一眼结论的写法不变
+  const plain = checkTranscript(EXAMPLE_SRT);
+  assert.deepEqual(plain.summary.countNotes, []);
+  assert.doesNotMatch(renderMarkdown(plain), /计数口径/u);
+});
+
+test('长稿不爆量：执行清单和「不建议剪」跟着分页走，没列的写明还有多少；一次看全时照旧全给', () => {
+  const rows = [];
+  for (let i = 0; i < 150; i += 1) {
+    rows.push([i * 6000, i * 6000 + 2500, `所以所以第${i + 1}家店的账要单独算`]);
+    rows.push([i * 6000 + 2700, i * 6000 + 5800, i % 2 ? '这一步很重要，很重要。' : '先看房租再看人工']);
+  }
+  const report = checkTranscript(srt(...rows));
+  const sure = report.findings.filter((f) => f.tier === 1 && f.confidence === TEXT_TAG).length;
+  assert.equal(sure, 150);
+  assert.equal(report.protected.length, 75);
+
+  const itemsOf = (md) => md.slice(md.indexOf('### 可直接交给剪辑助手的执行清单')).split('\n').filter((l) => /^\d+\. /u.test(l));
+  const keptOf = (md) => md.slice(md.indexOf('**已识别为有意表达，不建议剪：**'), md.indexOf('### 优先复查片段建议')).split('\n').filter((l) => l.startsWith('- '));
+  // 默认一页 60 条：执行清单只列这一页展开的，并写明总数和怎么看全
+  const page = renderMarkdown(report, { maxFindings: 60 });
+  assert.equal(itemsOf(page).length, 60);
+  assert.match(page, /第 ① 档里看文字就能确定的一共 150 处，这里先列本页展开的 60 处；其余 90 处没列出来，加 `--max-findings all` 一次列全/u);
+  assert.equal(keptOf(page).length, 21);
+  assert.match(keptOf(page).at(-1), /^- 另有 55 处同样不建议剪，这里没有逐条列；加 `--max-findings all` 列全。$/u);
+  assert.ok(page.length < 30_000, `体量 ${page.length}`);
+  // 一次看全（库函数默认也是）：全部列出，没有「其余」
+  for (const full of [renderMarkdown(report), renderMarkdown(report, { maxFindings: Infinity })]) {
+    assert.equal(itemsOf(full).length, 150);
+    assert.equal(keptOf(full).length, 75);
+    assert.match(full, /只收了第 ① 档里看文字就能确定的 150 处/u);
+    assert.doesNotMatch(full, /没列出来|没有逐条列/u);
+  }
+  // --json 同理：protected 只带前 20 处，另记总数；库函数返回值不受影响
+  const lean = JSON.parse(serializeReport(report, { maxFindings: 60 }));
+  assert.equal(lean.protected.length, 20);
+  assert.deepEqual(lean.truncated.protected, { total: 75, shown: 20 });
+  assert.match(lean.truncated.hint, /「不建议剪」的 75 处这里只带了前 20 处/u);
+  assert.equal(JSON.parse(serializeReport(report)).protected.length, 75);
+  assert.equal(JSON.parse(serializeReport(report, { maxFindings: Infinity })).protected.length, 75);
+  assert.equal(report.protected.length, 75);
+});
+
+test('单条内容长得离谱时，报告里只留头尾并写明略去多少字；库函数返回的原文不动', () => {
+  const stutter = '我们'.repeat(3000);
+  const report = checkTranscript(`${stutter}当时算了一笔账。接下来看另一个问题。`);
+  const [f] = report.findings.filter((x) => x.tier === 1);
+  assert.ok(f.suggestion.length > 5000 && f.details.removed.length > 5000, '库函数里是全文');
+  const md = renderMarkdown(report, { maxFindings: 60 });
+  assert.ok(md.length < 6000, `Markdown 体量 ${md.length}`);
+  assert.match(md, /我们我们.*…（中间略去 \d+ 个字）….*我们/u);
+  const json = serializeReport(report, { maxFindings: 60 });
+  assert.ok(json.length < 12_000, `JSON 体量 ${json.length}`);
+  const [lean] = JSON.parse(json).findings.filter((x) => x.tier === 1);
+  assert.match(lean.suggestion, /…（中间略去 \d+ 个字）…/u);
+  assert.match(lean.details.removed, /…（中间略去 \d+ 个字）…/u);
+  assert.ok(lean.suggestion.length < 700 && lean.details.removed.length < 700);
+  // 正常长度的内容一个字不动
+  const normal = checkTranscript(EXAMPLE_SRT);
+  assert.deepEqual(JSON.parse(serializeReport(normal)).findings, JSON.parse(JSON.stringify(normal.findings)));
+  assert.doesNotMatch(renderMarkdown(normal), /中间略去/u);
+});
+
+// ───────── 对抗测试补的回归：输入健壮性 ─────────
+
+test('上万句的短句稿不会越算越慢；一组排比有上百句时引用只列头尾', () => {
+  const lines = Array.from({ length: 5000 }, (_, i) => `第${i + 1}句`).join('\n');
+  const started = Date.now();
+  const report = checkTranscript(lines);
+  const took = Date.now() - started;
+  assert.ok(took < 6000, `5000 句用了 ${took} 毫秒`);
+  const [group] = only(report.protected, 'parallelism_protected');
+  assert.match(group.quote, /^「第1句」「第2句」「第3句」「第4句」「第5句」…「第4999句」「第5000句」（共 5000 句）$/u);
+  assert.ok(renderMarkdown(report, { maxFindings: 60 }).length < 5000);
+  // 常见长度的排比照旧全列
+  const [short] = only(detectRetakes('第一步先算账，第二步再选址，第三步才是招人，顺序不能反。'), 'parallelism_protected');
+  assert.equal(short.quote, '「第一步先算账」「第二步再选址」「第三步才是招人」');
+});
+
+test('时间行的箭头被输入法改成 –> —> -> 时仍按 SRT 读，不把序号和时间行当台词', () => {
+  const broken = ['1', '00:00:01,000 –> 00:00:03,000', '大家好我是老陈', '', '2', '00:00:04,000 —> 00:00:06,000', '今天聊选址', '', '3', '00:00:07,000 -> 00:00:09,000', '先算账', '', '4', '00:00:10,000 → 00:00:12,000', '再谈扩店', ''].join('\n');
+  const parsed = parseTranscript(broken);
+  assert.equal(parsed.format, 'srt');
+  assert.equal(parsed.hasTimestamps, true);
+  assert.deepEqual(parsed.cues.map((c) => [c.startMs, c.endMs, c.text]), [[1000, 3000, '大家好我是老陈'], [4000, 6000, '今天聊选址'], [7000, 9000, '先算账'], [10_000, 12_000, '再谈扩店']]);
+  assert.ok(parsed.notes.some((n) => /时间行的箭头不是标准的 -->/u.test(n)), parsed.notes.join('|'));
+  const report = checkTranscript(broken);
+  for (const f of [...report.findings, ...report.protected]) assert.doesNotMatch(f.quote, /00:00|–>|—>/u, f.kind);
+  // 文字稿里随手写的「10:30 -> 11:30」不是时间行
+  assert.equal(parseTranscript('会议时间\n10:30 -> 11:30 请准时\n先算账再开店').format, 'txt');
+  // 标准写法不多这条提示
+  assert.ok(!parseTranscript(EXAMPLE_SRT).notes.some((n) => /箭头/u.test(n)));
+});
+
+test('YouTube 自动字幕那种滚动 VTT：每句只算一遍，不把滚动重复当成重说', () => {
+  const vtt = [
+    'WEBVTT', 'Kind: captions', 'Language: zh', '',
+    '00:00:00.000 --> 00:00:02.000 align:start position:0%', ' ', '大家好<00:00:00.500><c>我是</c><00:00:01.000><c>老陈</c>', '',
+    '00:00:02.000 --> 00:00:02.010 align:start position:0%', '大家好我是老陈', ' ', '',
+    '00:00:02.010 --> 00:00:04.000 align:start position:0%', '大家好我是老陈', '今天<00:00:02.500><c>聊</c><00:00:03.000><c>选址</c>', '',
+    '00:00:04.000 --> 00:00:04.010 align:start position:0%', '今天聊选址', ' ', '',
+    '00:00:04.010 --> 00:00:06.000 align:start position:0%', '今天聊选址', '很重要<00:00:05.000><c>很重要</c>', '',
+  ].join('\n');
+  const parsed = parseTranscript(vtt);
+  assert.equal(parsed.format, 'vtt');
+  assert.deepEqual(parsed.cues.map((c) => [c.startMs, c.text]), [[0, '大家好我是老陈'], [2010, '今天聊选址'], [4010, '很重要很重要']]);
+  assert.ok(parsed.notes.some((n) => /滚动字幕/u.test(n)));
+  assert.ok(!parsed.notes.some((n) => /空字幕/u.test(n)), parsed.notes.join('|'));
+  assert.deepEqual(checkTranscript(vtt).findings.filter((f) => f.tier === 1), []);
+  // 普通 VTT 不受影响：相邻两条真的一样时照旧报
+  const plain = ['WEBVTT', '', '00:00:00.000 --> 00:00:02.000', '我们卖的是服务不是产品', '', '00:00:02.200 --> 00:00:04.000', '我们卖的是服务不是产品', '', '00:00:04.200 --> 00:00:06.000', '接下来看另一个问题', ''].join('\n');
+  assert.equal(parseTranscript(plain).cues.length, 3);
+  assert.equal(checkTranscript(plain).findings.filter((f) => f.tier === 1).length, 1);
+});
+
+test('报错说人话：JSON 残缺不吐英文原文，--max-units 太小直接拦下', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'koubo-'));
+  try {
+    const cut = join(dir, 'cut.json');
+    writeFileSync(cut, '{"segments":[{"start":0,"end":2,"text":"先算账"},{"start":2,"en');
+    const run = cli([cut]);
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, /^体检失败：JSON 解析失败：.*(?:不完整|格式不对).*重新导出/u);
+    assert.doesNotMatch(run.stderr, /Unexpected|JSON input|position \d+|SyntaxError|at JSON/u);
+    const bad = join(dir, 'bad.json');
+    writeFileSync(bad, '{"segments":[{"start":0,,"text":"先算账"}]}');
+    assert.doesNotMatch(cli([bad]).stderr, /Unexpected|token|SyntaxError/u);
+    const scalar = join(dir, 'n.json');
+    writeFileSync(scalar, '42');
+    assert.match(cli([scalar]).stderr, /^体检失败：JSON 里没有字幕内容/u);
+
+    const file = join(dir, 'a.srt');
+    writeFileSync(file, EXAMPLE_SRT);
+    for (const value of ['0.5', '1', '3.9']) {
+      const narrow = cli([file, '--max-units', value]);
+      assert.equal(narrow.status, 2, value);
+      assert.match(narrow.stderr, /--max-units 不能小于 4/u);
+      assert.match(narrow.stderr, /用法/u);
+    }
+    assert.equal(cli([file, '--max-units', '4']).status, 0);
+    assert.equal(cli([file, '--max-findings', 'ALL']).status, 0, 'all 不分大小写');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('「不对」后面只改了一两个字、或只更正了前一句的结尾：请人回听，不漏也不直接删', () => {
+  for (const input of ['周三上线，不对，周四上线。', '他是店长，不对，他是经理。', '我们公司在杭州，不对，在苏州。', bare('我们公司在杭州', '不对', '在苏州')]) {
+    const found = retakesOf(input);
+    assert.deepEqual(found.map((f) => `${f.kind}${f.confidence}`), ['repeat_candidate[需回听]'], input);
+    assert.match(found[0].reason, /^(?:两句只差一两个字|后一句像是只更正了前一句的结尾).*「不对」/u, input);
+    assert.doesNotMatch(found[0].suggestion, /^删前保后/u);
+  }
+  // 自问自答、正经台词里的「不对」不报
+  for (const input of ['你觉得对吗，不对，我觉得不对。', '别着急，等一下，我看看数据。', '这样做对不对，不对，要先算账。']) {
+    assert.deepEqual(retakesOf(input).filter((f) => f.kind === 'repeat_candidate' || f.kind === 'failed_retake'), [], input);
+  }
 });
